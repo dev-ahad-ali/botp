@@ -1,3 +1,4 @@
+import { reapplyBrowserEnvironment } from './browserEnvironment';
 import * as freeBrowser from './freeBrowserView';
 import * as serviceView from './serviceView';
 import * as tempView from './tempMailView';
@@ -27,4 +28,8 @@ export async function resetBrowserViews() {
   if (hadService && serviceUrl) await serviceView.attach(serviceUrl);
   if (hadTemp && tempUrl) await tempView.attach(tempUrl);
   if (hadFree) await freeBrowser.attach(freeBrowser.getHomeUrl());
+
+  // New views mean new WebContents and a new shared session; restore the last
+  // country-specific timezone/locale/geolocation/proxy environment here.
+  await reapplyBrowserEnvironment();
 }

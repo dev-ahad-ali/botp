@@ -4,8 +4,10 @@ import { getProvider } from '../dbOps';
 import { randomPassword, randomFirstName, randomLastName } from '../generators';
 import { getNumber } from '../numbers/client';
 import * as tempMail from '../tempMail/session';
+import { applyBrowserEnvironment } from '../../electron/browserEnvironment';
 import { resetBrowserViews } from '../../electron/browserReset';
 import * as serviceView from '../../electron/serviceView';
+import { buildBrowserEnvironment } from './environment';
 import { SERVICES } from './registry';
 import type { AutomationEvent, AutomationService, ServiceView } from './types';
 
@@ -143,6 +145,25 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
           email: usesTempMail ? address : undefined,
           range: range.display,
         });
+
+        // Apply the number's country environment to all embedded views before the
+        // service form is submitted. Missing flags clear any previous overrides.
+        const { environment, profile } = buildBrowserEnvironment(cfg, number);
+        try {
+          await stoppable(applyBrowserEnvironment(environment));
+          await log('browser environment applied', {
+            country: number.country || profile?.name || null,
+            timezone: environment.timezoneId || null,
+            locale: environment.locale || null,
+            geolocation: environment.geolocation ? 'set' : null,
+            proxy: environment.proxyRules ? 'configured' : null,
+            webrtcGuard: environment.webrtcGuard ? 'enabled' : null,
+          });
+        } catch (err) {
+          if (shouldStop) throw err;
+          const message = err instanceof Error ? err.message : String(err);
+          await log(`browser environment failed: ${message}`);
+        }
 
         await service.run({
           view,

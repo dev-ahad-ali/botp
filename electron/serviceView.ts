@@ -1,5 +1,6 @@
 import type { BrowserWindow } from 'electron';
 import { WebContentsView } from 'electron';
+import { registerBrowserWebContents } from './browserEnvironment';
 
 let win: BrowserWindow | null = null;
 let view: WebContentsView | null = null;
@@ -31,6 +32,7 @@ async function ensureView() {
   if (!view) {
     // A fresh in-memory partition per reset behaves like a brand-new browser profile.
     view = new WebContentsView({ webPreferences: { sandbox: true, partition: `automation-browser-${sessionId}` } });
+    registerBrowserWebContents(view.webContents);
     const track = (_e: Electron.Event, url: string) => {
       siteUrl = url;
       win?.webContents.send('serviceSite:url', url);

@@ -1,5 +1,6 @@
 import type { BrowserWindow } from 'electron';
 import { WebContentsView } from 'electron';
+import { registerBrowserWebContents } from './browserEnvironment';
 
 const EMAIL_RE = /[\w.+-]+@[\w.-]+\.[a-z]{2,}/i;
 const STOP = { stopped: true } as const;
@@ -96,6 +97,7 @@ async function ensureView(): Promise<WebContentsView> {
   if (!view) {
     // A fresh in-memory partition per reset behaves like a brand-new browser profile.
     view = new WebContentsView({ webPreferences: { partition: `automation-browser-${sessionId}` } });
+    registerBrowserWebContents(view.webContents);
     // Block clicks on ads/other links inside the inbox; only home and opened messages stay loaded.
     view.webContents.on('will-navigate', (event, url) => {
       if (!isAllowedTempUrl(url)) event.preventDefault();

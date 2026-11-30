@@ -28,6 +28,8 @@ export default function ConfigTab({ onOpenSite }: Props) {
   useEffect(() => { void load().catch((e) => setMessage(String(e))); }, []);
 
   const set = (key: string, value: string) => setDraft((d) => ({ ...d, [key]: value }));
+  const isOn = (key: string) => ['1', 'true', 'yes', 'on'].includes((draft[key] ?? '').trim().toLowerCase());
+  const setOn = (key: string, enabled: boolean) => set(key, enabled ? '1' : '0');
 
   const selectedRangeIds = (draft.selected_range_ids ?? draft.selected_range_id ?? '')
     .split(',')
@@ -151,6 +153,86 @@ export default function ConfigTab({ onOpenSite }: Props) {
             />
             <p className="mt-1 text-xs text-muted-foreground">The getnum API rejects requests without this header. Click Save settings after changing it.</p>
           </Field>
+        </Card>
+
+        <Card title="Browser environment" className="md:col-span-2">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4"
+                checked={isOn('browser_timezone_enabled')}
+                onChange={(e) => setOn('browser_timezone_enabled', e.target.checked)}
+              />
+              <span>
+                <span className="font-medium">Timezone override</span>
+                <span className="block text-xs text-muted-foreground">Use the number country&apos;s default IANA timezone.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4"
+                checked={isOn('browser_locale_enabled')}
+                onChange={(e) => setOn('browser_locale_enabled', e.target.checked)}
+              />
+              <span>
+                <span className="font-medium">Locale override</span>
+                <span className="block text-xs text-muted-foreground">Match browser language and Accept-Language to the country.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4"
+                checked={isOn('browser_geolocation_enabled')}
+                onChange={(e) => setOn('browser_geolocation_enabled', e.target.checked)}
+              />
+              <span>
+                <span className="font-medium">Geolocation override</span>
+                <span className="block text-xs text-muted-foreground">Report a country-level default location to the pages.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4"
+                checked={isOn('browser_webrtc_guard_enabled')}
+                onChange={(e) => setOn('browser_webrtc_guard_enabled', e.target.checked)}
+              />
+              <span>
+                <span className="font-medium">WebRTC leak guard</span>
+                <span className="block text-xs text-muted-foreground">Block non-proxied UDP addresses from being exposed.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 text-sm sm:col-span-2">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4"
+                checked={isOn('browser_proxy_enabled')}
+                onChange={(e) => setOn('browser_proxy_enabled', e.target.checked)}
+              />
+              <span>
+                <span className="font-medium">Proxy (optional)</span>
+                <span className="block text-xs text-muted-foreground">Apply the rules below to the shared embedded-browser session.</span>
+              </span>
+            </label>
+          </div>
+          <Field label="Proxy rules">
+            <Input
+              value={draft.browser_proxy_rules ?? ''}
+              onChange={(e) => set('browser_proxy_rules', e.target.value)}
+              placeholder="http=user:pass@host:port; https=host:port"
+            />
+            <p className="mt-1 text-xs text-muted-foreground">
+              Plain URLs such as <code>socks5://host:port</code> are accepted too. Placeholders:{' '}
+              <code>{'{countryCode}'}</code>, <code>{'{country}'}</code>, <code>{'{dialCode}'}</code>, <code>{'{timezone}'}</code>.
+              Leave blank for a direct connection.
+            </p>
+          </Field>
+          <p className="mt-2 text-xs text-muted-foreground">
+            All overrides apply to Service, Temp Mail, and Free Browser together, and are reapplied after every browser reset. A timezone/locale/geolocation override does not change the request IP; only a working proxy does that.
+          </p>
         </Card>
 
         <Card title="Range">

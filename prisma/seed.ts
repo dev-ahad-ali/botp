@@ -19,6 +19,12 @@ async function main() {
     { key: 'selected_range_id', value: '' },
     { key: 'selected_tempmail_id', value: '' },
     { key: 'selected_service', value: 'twilio' },
+    { key: 'browser_timezone_enabled', value: '0' },
+    { key: 'browser_locale_enabled', value: '0' },
+    { key: 'browser_geolocation_enabled', value: '0' },
+    { key: 'browser_webrtc_guard_enabled', value: '0' },
+    { key: 'browser_proxy_enabled', value: '0' },
+    { key: 'browser_proxy_rules', value: '' },
   ];
   await Promise.all(settings.map((data) => prisma.setting.upsert({ where: { key: data.key }, create: data, update: data })));
 

@@ -17,6 +17,9 @@ const pause = (stop: () => boolean) => sleepStoppable(400, stop);
 /** OpenAI form 1 must settle for a few seconds before the next phone attempt. */
 const FORM1_SETTLE_MS = 5_000;
 
+/** After password submit, stay on the code form briefly without touching it. */
+const CODE_FORM_WAIT_MS = 2_500;
+
 const AT_STAGE = `(stage) => {
   const text = (document.body && document.body.innerText || '').toLowerCase();
   const phoneStart = Array.from(document.querySelectorAll('button')).some((b) =>
@@ -166,7 +169,10 @@ export const openaiService: AutomationService = {
     }
     if (!await view.evaluate<boolean>(SUBMIT_PASSWORD)) throw new Error('OpenAI: password continue button not found');
     await log('password submitted');
-    await pause(stop);
+    // The next page asks for a code. Do not interact with it; just let it settle
+    // before the engine returns to the login URL for the next attempt.
+    await sleepStoppable(CODE_FORM_WAIT_MS, stop);
+    await log(`code form left untouched for ${CODE_FORM_WAIT_MS}ms`);
 
     if (stop()) return;
   },
