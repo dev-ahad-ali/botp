@@ -1,3 +1,4 @@
+import { countryFromPrefix } from '../src/lib/countries';
 import { prisma } from './db';
 
 const stripX = (display: string) => display.replace(/X+$/, '');
@@ -34,24 +35,38 @@ export const addProvider = (p: { url: string; name?: string; domain?: string; ad
 export const setProviderEnabled = (id: number, enabled: boolean) =>
   prisma.tempMailProvider.update({ where: { id }, data: { enabled } });
 
-export const listRanges = () =>
-  prisma.range.findMany({ orderBy: [{ enabled: 'desc' }, { sortOrder: 'asc' }] });
+export const listRanges = async () => {
+  const ranges = await prisma.range.findMany({ orderBy: [{ enabled: 'desc' }, { sortOrder: 'asc' }] });
+  return ranges.map((range) => ({
+    ...range,
+    // Older ranges have no stored country; derive it from the calling-code prefix.
+    country: range.country || countryFromPrefix(range.prefix),
+  }));
+};
 
-export const addRange = async (r: { display: string }) => {
+export const addRange = async (r: { display: string; country?: string }) => {
   const display = r.display.trim().toUpperCase();
   if (!/^\d+X+$/i.test(display)) throw new Error('Enter a range like 99277XXX');
   const prefix = stripX(display);
+  const country = r.country?.trim() || countryFromPrefix(prefix);
 
   // Displays are unique, so re-adding a previously removed/disabled range should restore it
   // instead of failing with a database constraint error.
   const existing = await prisma.range.findUnique({ where: { display } });
   if (existing) {
-    return prisma.range.update({ where: { id: existing.id }, data: { enabled: true, prefix } });
+    return prisma.range.update({
+      where: { id: existing.id },
+      data: {
+        enabled: true,
+        prefix,
+        country: r.country?.trim() || existing.country || country,
+      },
+    });
   }
 
   const max = await prisma.range.aggregate({ _max: { sortOrder: true } });
   return prisma.range.create({
-    data: { display, prefix, enabled: true, sortOrder: (max._max.sortOrder ?? -1) + 1 },
+    data: { display, prefix, country, enabled: true, sortOrder: (max._max.sortOrder ?? -1) + 1 },
   });
 };
 

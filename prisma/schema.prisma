@@ -28,6 +28,7 @@ model Range {
   id        Int      @id @default(autoincrement())
   display   String   @unique
   prefix    String
+  country   String   @default("")
   enabled   Boolean  @default(true)
   sortOrder Int      @default(0)
   createdAt DateTime @default(now())

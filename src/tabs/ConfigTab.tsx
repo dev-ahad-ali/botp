@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button, Card, Field, Input, Select } from '../components/ui';
+import { countryFromPrefix } from '../lib/countries';
 import { api, type Provider, type Range, type Service } from '../lib/ipc';
 
 type Props = { onOpenSite?: () => void };
@@ -10,6 +11,8 @@ export default function ConfigTab({ onOpenSite }: Props) {
   const [ranges, setRanges] = useState<Range[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [newRange, setNewRange] = useState('');
+  const [newCountry, setNewCountry] = useState('');
+  const [rangeSearch, setRangeSearch] = useState('');
   const [message, setMessage] = useState('');
 
   const load = async () => {
@@ -44,6 +47,13 @@ export default function ConfigTab({ onOpenSite }: Props) {
     setSelectedRangeIds(next);
   };
 
+  const query = rangeSearch.trim().toLowerCase();
+  const visibleRanges = query
+    ? ranges.filter((range) =>
+      range.display.toLowerCase().includes(query)
+      || (range.country || '').toLowerCase().includes(query))
+    : ranges;
+
   const save = async () => {
     try {
       await Promise.all(Object.entries(draft).map(([key, value]) => api.config.set(key, value)));
@@ -68,10 +78,11 @@ export default function ConfigTab({ onOpenSite }: Props) {
     const display = newRange.trim().toUpperCase();
     if (!display) { setMessage('Enter a range first'); return; }
     try {
-      const range = await api.ranges.add({ display });
+      const range = await api.ranges.add({ display, country: newCountry.trim() });
       setNewRange('');
+      setNewCountry('');
       await load();
-      setMessage(`Added range ${range.display}`);
+      setMessage(`Added range ${range.display}${range.country ? ` — ${range.country}` : ''}`);
     } catch (e) { setMessage(String(e)); }
   };
 
@@ -144,29 +155,47 @@ export default function ConfigTab({ onOpenSite }: Props) {
 
         <Card title="Range">
           <div className="mb-1 text-xs text-muted-foreground">Ranges to rotate</div>
-          <label className="mb-2 flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="h-4 w-4"
-              checked={selectedRangeIds.length === 0}
-              onChange={() => setSelectedRangeIds([])}
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="h-4 w-4"
+                checked={selectedRangeIds.length === 0}
+                onChange={() => setSelectedRangeIds([])}
+              />
+              Rotate all
+            </label>
+            <Input
+              type="search"
+              value={rangeSearch}
+              onChange={(e) => setRangeSearch(e.target.value)}
+              placeholder="Search range or country"
+              aria-label="Search ranges"
+              className="w-full sm:w-48"
             />
-            Rotate all
-          </label>
+          </div>
           <div className="max-h-56 space-y-0.5 overflow-y-auto rounded-md border border-border bg-background p-2">
             {ranges.length === 0 && (
               <p className="px-1 py-1 text-xs text-muted-foreground">No ranges configured.</p>
             )}
-            {ranges.map((r) => (
+            {ranges.length > 0 && visibleRanges.length === 0 && (
+              <p className="px-1 py-1 text-xs text-muted-foreground">No ranges match “{rangeSearch.trim()}”.</p>
+            )}
+            {visibleRanges.map((r) => (
               <div key={r.id} className="flex items-center gap-2 rounded px-1 py-0.5 text-sm hover:bg-accent/40">
-                <label className="flex flex-1 cursor-pointer items-center gap-2">
+                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                   <input
                     type="checkbox"
                     className="h-4 w-4"
                     checked={selectedRangeIds.includes(r.id)}
                     onChange={() => toggleRange(r.id)}
                   />
-                  <span>{r.display}</span>
+                  <span className="font-medium">{r.display}</span>
+                  {r.country && (
+                    <span className="truncate rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                      {r.country}
+                    </span>
+                  )}
                 </label>
                 <Button
                   type="button"
@@ -184,15 +213,26 @@ export default function ConfigTab({ onOpenSite }: Props) {
           <p className="mt-2 text-xs text-muted-foreground">
             Select several ranges to loop through only those. Leave none selected to rotate through all.
           </p>
-          <div className="mt-3 flex gap-2">
+          <div className="mt-3 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2">
             <Input
               value={newRange}
               onChange={(e) => setNewRange(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') void addRange(); }}
               placeholder="99277XXX"
+              aria-label="New range"
+            />
+            <Input
+              value={newCountry}
+              onChange={(e) => setNewCountry(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') void addRange(); }}
+              placeholder={countryFromPrefix(newRange) || 'Country (optional)'}
+              aria-label="Country for new range"
             />
             <Button variant="outline" onClick={() => void addRange()}>Add</Button>
           </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Country is detected from the range prefix; type in the second field to override it.
+          </p>
         </Card>
 
         <Card title="Smoke tests" className="md:col-span-2">

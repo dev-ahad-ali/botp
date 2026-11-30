@@ -8,7 +8,7 @@ export type Provider = {
   isBuiltin: boolean;
   sortOrder: number;
 };
-export type Range = { id: number; display: string; prefix: string; enabled: boolean; sortOrder: number };
+export type Range = { id: number; display: string; prefix: string; country: string; enabled: boolean; sortOrder: number };
 export type Service = { id: number; key: string; name: string; enabled: boolean };
 export type RunRow = {
   id: number;
@@ -49,7 +49,7 @@ export type Api = {
   };
   ranges: {
     list: () => Promise<Range[]>;
-    add: (r: { display: string }) => Promise<Range>;
+    add: (r: { display: string; country?: string }) => Promise<Range>;
     delete: (id: number) => Promise<void>;
     setEnabled: (id: number, enabled: boolean) => Promise<Range>;
   };
