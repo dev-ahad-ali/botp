@@ -50,6 +50,7 @@ export type Api = {
   ranges: {
     list: () => Promise<Range[]>;
     add: (r: { display: string }) => Promise<Range>;
+    delete: (id: number) => Promise<void>;
     setEnabled: (id: number, enabled: boolean) => Promise<Range>;
   };
   services: { list: () => Promise<Service[]> };

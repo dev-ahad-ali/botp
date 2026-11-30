@@ -70,6 +70,7 @@ function registerIpc() {
 
   ipcMain.handle('ranges:list', () => dbOps.listRanges());
   ipcMain.handle('ranges:add', (_e, r: { display: string }) => dbOps.addRange(r));
+  ipcMain.handle('ranges:delete', (_e, id: number) => dbOps.deleteRange(id));
   ipcMain.handle('ranges:setEnabled', (_e, id: number, enabled: boolean) => dbOps.setRangeEnabled(id, enabled));
 
   ipcMain.handle('services:list', () => dbOps.listServices());

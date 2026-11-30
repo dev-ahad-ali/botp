@@ -14,6 +14,7 @@ const api: Api = {
   ranges: {
     list: () => ipcRenderer.invoke('ranges:list'),
     add: (r) => ipcRenderer.invoke('ranges:add', r),
+    delete: (id) => ipcRenderer.invoke('ranges:delete', id),
     setEnabled: (id, enabled) => ipcRenderer.invoke('ranges:setEnabled', id, enabled),
   },
   services: { list: () => ipcRenderer.invoke('services:list') },

@@ -65,10 +65,22 @@ export default function ConfigTab({ onOpenSite }: Props) {
   };
 
   const addRange = async () => {
-    if (!newRange.trim()) return;
-    await api.ranges.add({ display: newRange.trim().toUpperCase() });
-    setNewRange('');
-    await load();
+    const display = newRange.trim().toUpperCase();
+    if (!display) { setMessage('Enter a range first'); return; }
+    try {
+      const range = await api.ranges.add({ display });
+      setNewRange('');
+      await load();
+      setMessage(`Added range ${range.display}`);
+    } catch (e) { setMessage(String(e)); }
+  };
+
+  const deleteRange = async (range: Range) => {
+    try {
+      await api.ranges.delete(range.id);
+      await load();
+      setMessage(`Deleted range ${range.display}`);
+    } catch (e) { setMessage(String(e)); }
   };
 
   return (
@@ -131,35 +143,54 @@ export default function ConfigTab({ onOpenSite }: Props) {
         </Card>
 
         <Card title="Range">
-          <Field label="Ranges to rotate">
-            <div className="space-y-1">
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  className="h-4 w-4"
-                  checked={selectedRangeIds.length === 0}
-                  onChange={() => setSelectedRangeIds([])}
-                />
-                Rotate all
-              </label>
-              {ranges.map((r) => (
-                <label key={r.id} className="flex items-center gap-2 text-sm">
+          <div className="mb-1 text-xs text-muted-foreground">Ranges to rotate</div>
+          <label className="mb-2 flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-4 w-4"
+              checked={selectedRangeIds.length === 0}
+              onChange={() => setSelectedRangeIds([])}
+            />
+            Rotate all
+          </label>
+          <div className="max-h-56 space-y-0.5 overflow-y-auto rounded-md border border-border bg-background p-2">
+            {ranges.length === 0 && (
+              <p className="px-1 py-1 text-xs text-muted-foreground">No ranges configured.</p>
+            )}
+            {ranges.map((r) => (
+              <div key={r.id} className="flex items-center gap-2 rounded px-1 py-0.5 text-sm hover:bg-accent/40">
+                <label className="flex flex-1 cursor-pointer items-center gap-2">
                   <input
                     type="checkbox"
                     className="h-4 w-4"
                     checked={selectedRangeIds.includes(r.id)}
                     onChange={() => toggleRange(r.id)}
                   />
-                  {r.display}
+                  <span>{r.display}</span>
                 </label>
-              ))}
-            </div>
-          </Field>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="h-6 w-6 px-0 text-base leading-none"
+                  title={`Delete ${r.display}`}
+                  aria-label={`Delete ${r.display}`}
+                  onClick={() => void deleteRange(r)}
+                >
+                  ×
+                </Button>
+              </div>
+            ))}
+          </div>
           <p className="mt-2 text-xs text-muted-foreground">
             Select several ranges to loop through only those. Leave none selected to rotate through all.
           </p>
           <div className="mt-3 flex gap-2">
-            <Input value={newRange} onChange={(e) => setNewRange(e.target.value)} placeholder="99277XXX" />
+            <Input
+              value={newRange}
+              onChange={(e) => setNewRange(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') void addRange(); }}
+              placeholder="99277XXX"
+            />
             <Button variant="outline" onClick={() => void addRange()}>Add</Button>
           </div>
         </Card>

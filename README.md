@@ -19,7 +19,7 @@ npm run dev
 - The app watches the temp-mail inbox for the Twilio verification mail, opens the message link, extracts the code from the table/span, and fills Twilio stage 2.
 - Stage 3 selects the country from the number API response (country name/code/dial code, with prefix matching against the page options), fills the national number, and submits it. The flow then resets to the signup URL.
 - Stage 1 waits 5 seconds after filling the form before submitting, so the CAPTCHA token has time to settle.
-- Multiple ranges can be selected in Configuration; the engine loops through only those. Leaving none selected rotates through all enabled ranges.
+- Multiple ranges can be selected in Configuration; the engine loops through only those. Leaving none selected rotates through all enabled ranges. New ranges can be added from the same card; the list scrolls, and each row has a × button to delete that range.
 - Every 5 completed attempts the app resets all embedded browser sessions, reloads the Twilio and temp-mail base URLs, and waits 90 seconds before continuing.
 - The **Temp Mail Site** tab shows the embedded website with **Extracted email** and **Extracted code** fields. **Delete address** starts the next attempt with a fresh email.
 - The **Service** tab keeps its current URL in main-process state and the Zustand store, so switching tabs does not restart the form.

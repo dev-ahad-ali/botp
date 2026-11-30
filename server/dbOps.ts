@@ -2,6 +2,12 @@ import { prisma } from './db';
 
 const stripX = (display: string) => display.replace(/X+$/, '');
 
+const parseIds = (value?: string) =>
+  (value ?? '')
+    .split(',')
+    .map((part) => Number(part.trim()))
+    .filter((id) => Number.isFinite(id) && id > 0);
+
 export const listProviders = () =>
   prisma.tempMailProvider.findMany({ orderBy: [{ enabled: 'desc' }, { sortOrder: 'asc' }] });
 
@@ -31,11 +37,45 @@ export const setProviderEnabled = (id: number, enabled: boolean) =>
 export const listRanges = () =>
   prisma.range.findMany({ orderBy: [{ enabled: 'desc' }, { sortOrder: 'asc' }] });
 
-export const addRange = (r: { display: string }) =>
-  prisma.range.create({ data: { display: r.display, prefix: stripX(r.display) } });
+export const addRange = async (r: { display: string }) => {
+  const display = r.display.trim().toUpperCase();
+  if (!/^\d+X+$/i.test(display)) throw new Error('Enter a range like 99277XXX');
+  const prefix = stripX(display);
+
+  // Displays are unique, so re-adding a previously removed/disabled range should restore it
+  // instead of failing with a database constraint error.
+  const existing = await prisma.range.findUnique({ where: { display } });
+  if (existing) {
+    return prisma.range.update({ where: { id: existing.id }, data: { enabled: true, prefix } });
+  }
+
+  const max = await prisma.range.aggregate({ _max: { sortOrder: true } });
+  return prisma.range.create({
+    data: { display, prefix, enabled: true, sortOrder: (max._max.sortOrder ?? -1) + 1 },
+  });
+};
 
 export const setRangeEnabled = (id: number, enabled: boolean) =>
   prisma.range.update({ where: { id }, data: { enabled } });
+
+export const deleteRange = async (id: number) => {
+  await prisma.$transaction(async (tx) => {
+    await tx.range.deleteMany({ where: { id } });
+
+    // Keep saved selections valid so the engine never rotates over a deleted id.
+    const settings = await tx.setting.findMany({
+      where: { key: { in: ['selected_range_ids', 'selected_range_id'] } },
+    });
+    for (const setting of settings) {
+      if (setting.key === 'selected_range_ids') {
+        const remaining = parseIds(setting.value).filter((selected) => selected !== id);
+        await tx.setting.update({ where: { key: setting.key }, data: { value: remaining.join(',') } });
+      } else if (Number(setting.value) === id) {
+        await tx.setting.update({ where: { key: setting.key }, data: { value: '' } });
+      }
+    }
+  });
+};
 
 export const listServices = () => prisma.service.findMany({ where: { enabled: true }, orderBy: { id: 'asc' } });
 
