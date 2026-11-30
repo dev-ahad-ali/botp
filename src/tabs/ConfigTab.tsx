@@ -26,6 +26,24 @@ export default function ConfigTab({ onOpenSite }: Props) {
 
   const set = (key: string, value: string) => setDraft((d) => ({ ...d, [key]: value }));
 
+  const selectedRangeIds = (draft.selected_range_ids ?? draft.selected_range_id ?? '')
+    .split(',')
+    .map((value) => Number(value.trim()))
+    .filter((id) => Number.isFinite(id) && id > 0);
+
+  const setSelectedRangeIds = (ids: number[]) => {
+    set('selected_range_ids', ids.join(','));
+    // Keep the legacy single-range setting in sync for smoke tests and older installs.
+    set('selected_range_id', ids[0] ? String(ids[0]) : '');
+  };
+
+  const toggleRange = (id: number) => {
+    const next = selectedRangeIds.includes(id)
+      ? selectedRangeIds.filter((selected) => selected !== id)
+      : [...selectedRangeIds, id];
+    setSelectedRangeIds(next);
+  };
+
   const save = async () => {
     try {
       await Promise.all(Object.entries(draft).map(([key, value]) => api.config.set(key, value)));
@@ -113,13 +131,33 @@ export default function ConfigTab({ onOpenSite }: Props) {
         </Card>
 
         <Card title="Range">
-          <Field label="Selected range">
-            <Select
-              value={draft.selected_range_id ?? ''}
-              onChange={(e) => set('selected_range_id', e.target.value)}
-              options={[{ value: '', label: 'Rotate all' }, ...ranges.map((r) => ({ value: String(r.id), label: r.display }))]}
-            />
+          <Field label="Ranges to rotate">
+            <div className="space-y-1">
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4"
+                  checked={selectedRangeIds.length === 0}
+                  onChange={() => setSelectedRangeIds([])}
+                />
+                Rotate all
+              </label>
+              {ranges.map((r) => (
+                <label key={r.id} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4"
+                    checked={selectedRangeIds.includes(r.id)}
+                    onChange={() => toggleRange(r.id)}
+                  />
+                  {r.display}
+                </label>
+              ))}
+            </div>
           </Field>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Select several ranges to loop through only those. Leave none selected to rotate through all.
+          </p>
           <div className="mt-3 flex gap-2">
             <Input value={newRange} onChange={(e) => setNewRange(e.target.value)} placeholder="99277XXX" />
             <Button variant="outline" onClick={() => void addRange()}>Add</Button>

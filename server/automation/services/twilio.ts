@@ -3,6 +3,8 @@ import type { AutomationService, ServiceView } from '../types';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Deliberate pause between steps so the page can settle before the next action. */
 const pause = () => sleep(400);
+/** Stage-1 CAPTCHA needs time to issue its token before the form is submitted. */
+const SIGNUP_CAPTCHA_WAIT_MS = 5_000;
 
 const AT_STAGE = `(stage) => {
   const heading = (document.querySelector('#form-heading')?.textContent || '').toLowerCase();
@@ -158,6 +160,9 @@ export const twilioService: AutomationService = {
     }
     if (!matches(read)) throw new Error('Twilio: signup form was not filled correctly');
     await pause();
+    if (stop()) return;
+    await sleep(SIGNUP_CAPTCHA_WAIT_MS);
+    if (stop()) return;
     if (!await view.evaluate<boolean>(SUBMIT_SIGNUP)) throw new Error('Twilio: signup submit button not found');
     await log('signup form submitted', read);
     await pause();

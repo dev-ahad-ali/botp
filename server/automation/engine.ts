@@ -4,9 +4,13 @@ import { getProvider } from '../dbOps';
 import { randomPassword, randomFirstName, randomLastName } from '../generators';
 import { getNumber } from '../numbers/client';
 import * as tempMail from '../tempMail/session';
+import { resetBrowserViews } from '../../electron/browserReset';
 import * as serviceView from '../../electron/serviceView';
 import { SERVICES } from './registry';
 import type { AutomationEvent, AutomationService, ServiceView } from './types';
+
+const BROWSER_RESET_EVERY = 5;
+const BROWSER_RESET_PAUSE_MS = 90_000;
 
 let running = false;
 let shouldStop = false;
@@ -59,8 +63,14 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
     const ranges = await prisma.range.findMany({ where: { enabled: true }, orderBy: { sortOrder: 'asc' } });
     if (!ranges.length) throw new Error('No ranges configured');
 
-    const selectedId = cfg.selected_range_id ? Number(cfg.selected_range_id) : null;
-    const selected = ranges.filter((r) => r.id === selectedId);
+    // Rotate through every selected range; an empty selection still means "rotate all".
+    // selected_range_id is kept as a backwards-compatible single-range fallback.
+    const selectedIds = (cfg.selected_range_ids ?? '')
+      .split(',')
+      .map((value) => Number(value.trim()))
+      .filter((id) => Number.isFinite(id) && id > 0);
+    if (!selectedIds.length && cfg.selected_range_id) selectedIds.push(Number(cfg.selected_range_id));
+    const selected = ranges.filter((r) => selectedIds.includes(r.id));
     const rotation = selected.length ? selected : ranges;
 
     const providerId = cfg.selected_tempmail_id ? Number(cfg.selected_tempmail_id) : null;
@@ -165,6 +175,14 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
           data: { status, endedAt: new Date(), error: message },
         });
         emit({ type: 'run:done', runId: run.id, status, error: message });
+      }
+
+      if (!shouldStop && attempt % BROWSER_RESET_EVERY === 0) {
+        await log(`browser reset after ${attempt} runs; waiting ${BROWSER_RESET_PAUSE_MS / 1000}s for pages to load`);
+        await resetBrowserViews();
+        await wait(BROWSER_RESET_PAUSE_MS);
+        if (shouldStop) break;
+        await log('browser reset complete; continuing');
       }
     }
   } catch (err) {
