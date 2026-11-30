@@ -52,12 +52,12 @@ export default function ServiceTab({ active }: { active: boolean }) {
           <span className="ml-auto text-xs text-muted-foreground">{message}</span>
         </div>
         <div className="flex gap-2">
-          <Input value={url} readOnly placeholder="https://www.twilio.com/try-twilio" />
+          <Input value={url} readOnly placeholder="Service signup URL" />
           <Button variant="outline" onClick={() => void api.serviceSite.reload()}>Reload</Button>
           <Button variant="outline" onClick={() => void api.serviceSite.reset().catch((e) => setMessage(String(e)))}>Reset to signup</Button>
         </div>
         <p className="text-xs text-muted-foreground">
-          The page stays mounted between tabs. After each phone submission the engine returns here and waits for the stage-1 form before starting again.
+          The page stays mounted between tabs. After each attempt the engine returns to the selected service&apos;s entry page and waits for form 1 before starting again.
         </p>
       </div>
     </div>

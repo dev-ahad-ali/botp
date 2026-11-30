@@ -22,11 +22,18 @@ async function main() {
   ];
   await Promise.all(settings.map((data) => prisma.setting.upsert({ where: { key: data.key }, create: data, update: data })));
 
-  await prisma.service.upsert({
-    where: { key: 'twilio' },
-    create: { key: 'twilio', name: 'Twilio', enabled: true },
-    update: { name: 'Twilio', enabled: true },
-  });
+  await Promise.all([
+    prisma.service.upsert({
+      where: { key: 'twilio' },
+      create: { key: 'twilio', name: 'Twilio', enabled: true },
+      update: { name: 'Twilio', enabled: true },
+    }),
+    prisma.service.upsert({
+      where: { key: 'openai' },
+      create: { key: 'openai', name: 'OpenAI', enabled: true },
+      update: { name: 'OpenAI', enabled: true },
+    }),
+  ]);
 
   const site = {
     name: 'Temp Mail',

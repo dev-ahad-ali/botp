@@ -1,6 +1,6 @@
-# Twilio Signup Automation (prototype)
+# Signup Automation (prototype)
 
-A local Electron desktop tool with five tabs: **Configuration**, **Automation**, **Service**, **Temp Mail Site**, and **Free Browser**. It uses the shadcn dark theme by default. Both the temp-mail website and the selected service are embedded with `WebContentsView` and driven through DOM automation in the main process. Zustand keeps renderer state (active tab, current URL, extracted email/code, flow stage) in sync while automation switches focus between tabs.
+A local Electron desktop tool with five tabs: **Configuration**, **Automation**, **Service**, **Temp Mail Site**, and **Free Browser**. It uses the shadcn dark theme by default. **Twilio** and **OpenAI** can be selected from the service dropdown in Configuration. The temp-mail website and the selected service are embedded with `WebContentsView` and driven through DOM automation in the main process. Zustand keeps renderer state (active tab, current URL, extracted email/code, flow stage) in sync while automation switches focus between tabs.
 
 ## Setup
 
@@ -15,17 +15,18 @@ npm run dev
 ## Notes
 
 - Only one temp-mail site is seeded: **https://temp-mail.org/en/**. It is the sole option in the **Selected site** dropdown.
-- On Start, the app reads the generated temp-mail address, opens the selected service, fills Twilio stage 1 (name, email, password, terms checkbox), and submits.
+- **Twilio flow**: on Start the app reads the generated temp-mail address, opens `https://www.twilio.com/try-twilio`, fills stage 1 (name, email, password, terms checkbox), and submits. Stage 1 waits 5 seconds after filling so the CAPTCHA token can settle.
 - The app watches the temp-mail inbox for the Twilio verification mail, opens the message link, extracts the code from the table/span, and fills Twilio stage 2.
-- Stage 3 selects the country from the number API response (country name/code/dial code, with prefix matching against the page options), fills the national number, and submits it. The flow then resets to the signup URL.
-- Stage 1 waits 5 seconds after filling the form before submitting, so the CAPTCHA token has time to settle.
+- Twilio stage 3 selects the country from the number API response (country name/code/dial code, with prefix matching against the page options), fills `national_number`, and submits it. The flow then resets to the signup URL.
+- **OpenAI flow**: on Start the app opens `https://platform.openai.com/login`, clicks **Continue with phone**, selects the country and enters `national_number` from the same number API, submits, enters the generated password, and submits. It then resets to the login URL. Temp mail is not opened or used for this service.
+- Form 1 of each service waits 5 seconds before the next attempt begins, giving the page and CAPTCHA/session token time to settle.
 - Multiple ranges can be selected in Configuration; the engine loops through only those. Leaving none selected rotates through all enabled ranges. Each row shows the country detected from its calling-code prefix, and the search box filters ranges by number or country as you type. New ranges can be added with an optional country override; the list scrolls, and each row has a × button to delete that range.
-- Every 5 completed attempts the app resets all embedded browser sessions, reloads the Twilio and temp-mail base URLs, and waits 90 seconds before continuing.
-- The **Temp Mail Site** tab shows the embedded website with **Extracted email** and **Extracted code** fields. **Delete address** starts the next attempt with a fresh email.
+- Every 5 completed attempts the app resets all embedded browser sessions, reloads the selected service and temp-mail base URLs, and waits 90 seconds before continuing.
+- The **Temp Mail Site** tab shows the embedded website with **Extracted email** and **Extracted code** fields. **Delete address** starts the next Twilio attempt with a fresh email.
 - The **Service** tab keeps its current URL in main-process state and the Zustand store, so switching tabs does not restart the form.
 - Number parsing supports `data.full_number`, `data.no_plus_number`, `data.national_number`, country fields, and common flat shapes. The API still requires a `mauthapi` header (`mauthapi="token"`); **Test getnum** uses the unsaved form value.
-- Service selectors live in `server/automation/services/twilio.ts`; temp-mail selectors live in `electron/tempMailView.ts`. Both are best-effort for live tuning.
-- SMS verification is intentionally out of scope; the flow stops after phone submission.
+- Service selectors live in `server/automation/services/twilio.ts` and `server/automation/services/openai.ts`; temp-mail selectors live in `electron/tempMailView.ts`. All are best-effort for live tuning.
+- SMS verification is intentionally out of scope; Twilio stops after phone submission and OpenAI stops after password submission.
 
 ## Persistence
 

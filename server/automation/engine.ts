@@ -73,12 +73,16 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
     const selected = ranges.filter((r) => selectedIds.includes(r.id));
     const rotation = selected.length ? selected : ranges;
 
-    const providerId = cfg.selected_tempmail_id ? Number(cfg.selected_tempmail_id) : null;
-    const byId = providerId ? await getProvider(providerId) : null;
-    const provider = byId?.url
-      ? byId
-      : await prisma.tempMailProvider.findFirst({ where: { enabled: true, url: { not: '' } }, orderBy: { sortOrder: 'asc' } });
-    if (!provider?.url) throw new Error('Select a temp-mail website in Configuration');
+    const usesTempMail = service.usesTempMail !== false;
+    let provider: Awaited<ReturnType<typeof getProvider>> = null;
+    if (usesTempMail) {
+      const providerId = cfg.selected_tempmail_id ? Number(cfg.selected_tempmail_id) : null;
+      const byId = providerId ? await getProvider(providerId) : null;
+      provider = byId?.url
+        ? byId
+        : await prisma.tempMailProvider.findFirst({ where: { enabled: true, url: { not: '' } }, orderBy: { sortOrder: 'asc' } });
+      if (!provider?.url) throw new Error('Select a temp-mail website in Configuration');
+    }
     if (shouldStop) throw new Error('Stopped');
 
     serviceView.rememberStartUrl(service.startUrl);
@@ -91,17 +95,21 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
     // Start clean: reload the service form and throw away the address left over from the previous run.
     await resetService(service, view);
     if (shouldStop) throw new Error('Stopped');
-    const opened = await stoppable(tempMail.openTempMail(provider));
-    emit({ type: 'temp:open', service: provider.name, url: provider.url });
-    let address = await stoppable(tempMail.freshAddress(opened.address));
-    emit({ type: 'temp:address', address });
-    emit({ type: 'focus', tab: 'tempsite' });
+
+    let address = '';
+    if (usesTempMail && provider) {
+      const opened = await stoppable(tempMail.openTempMail(provider));
+      emit({ type: 'temp:open', service: provider.name, url: provider.url });
+      address = await stoppable(tempMail.freshAddress(opened.address));
+      emit({ type: 'temp:address', address });
+      emit({ type: 'focus', tab: 'tempsite' });
+    }
     if (shouldStop) throw new Error('Stopped');
 
     let attempt = 0;
     while (!shouldStop) {
       const range = rotation[attempt++ % rotation.length];
-      if (attempt > 1) {
+      if (attempt > 1 && usesTempMail) {
         emit({ type: 'focus', tab: 'tempsite' });
         address = await stoppable(tempMail.freshAddress(address));
         emit({ type: 'temp:address', address });
@@ -111,7 +119,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
       emit({ type: 'focus', tab: 'service' });
       emit({ type: 'stage', stage: 'signup' });
       const run = await prisma.run.create({
-        data: { serviceKey: service.key, rangeId: range.id, providerId: provider.id, status: 'running' },
+        data: { serviceKey: service.key, rangeId: range.id, providerId: provider?.id ?? null, status: 'running' },
       });
 
       const log = async (message: string, data?: unknown) => {
@@ -121,14 +129,20 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
         emit({ type: 'log', runId: run.id, message, data });
       };
 
-      emit({ type: 'run:start', runId: run.id, range: range.display, pkg: provider.adapterKey });
-      await log(`temp-mail site: ${provider.name} (${address})`);
+      emit({ type: 'run:start', runId: run.id, range: range.display, pkg: provider?.adapterKey ?? service.key });
+      if (usesTempMail && provider) await log(`temp-mail site: ${provider.name} (${address})`);
 
       try {
         const number = await stoppable(getNumber({ url: cfg.number_api_url, headerRaw: cfg.number_api_header, rid: range.prefix }));
         if (shouldStop) throw new Error('Stopped');
         await log(`phone fetched: ${number.phone}`, { country: number.country, countryCode: number.countryCode, dialCode: number.dialCode });
-        emit({ type: 'run:info', runId: run.id, phone: number.phone, email: address, range: range.display });
+        emit({
+          type: 'run:info',
+          runId: run.id,
+          phone: number.phone,
+          email: usesTempMail ? address : undefined,
+          range: range.display,
+        });
 
         await service.run({
           view,
@@ -139,6 +153,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
           number,
           rangeDisplay: range.display,
           getCode: async () => {
+            if (!usesTempMail) throw new Error('This service does not use email verification');
             emit({ type: 'stage', stage: 'email-code' });
             emit({ type: 'focus', tab: 'tempsite' });
             const found = await stoppable(tempMail.waitForTwilioCode(180_000));
