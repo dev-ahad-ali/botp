@@ -17,7 +17,7 @@ const pause = (stop: () => boolean) => sleepStoppable(400, stop);
 /** OpenAI form 1 must settle for a few seconds before the next phone attempt. */
 const FORM1_SETTLE_MS = 5_000;
 
-/** After password submit, stay on the code form briefly without touching it. */
+/** Once the code form is reached, stay on it briefly without touching it. */
 const CODE_FORM_WAIT_MS = 2_500;
 
 const AT_STAGE = `(stage) => {
@@ -32,6 +32,20 @@ const AT_STAGE = `(stage) => {
   if (stage === 'phone') return phoneForm;
   if (stage === 'password') return passwordForm;
   return false;
+}`;
+
+/** The "Check your phone" page rendered after the password form is submitted. */
+const AT_CODE_FORM = `() => {
+  const text = (document.body && document.body.innerText || '').toLowerCase();
+  const codeInput = !!document.querySelector('input[name="code"]')
+    || !!document.querySelector('input[autocomplete="one-time-code"]')
+    || !!document.querySelector('input[inputmode="numeric"][placeholder="code"]');
+  const contactForm = !!document.querySelector('form[action*="/contact-verification"]');
+  const heading = Array.from(document.querySelectorAll('h1')).some((h) =>
+    (h.textContent || h.innerText || '').toLowerCase().includes('check your phone'));
+  const resend = Array.from(document.querySelectorAll('button')).some((b) =>
+    (b.textContent || b.innerText || '').toLowerCase().includes('resend text message'));
+  return codeInput && (contactForm || heading || resend || text.includes('verification code'));
 }`;
 
 const SET_VALUE = `(el, value) => {
@@ -104,14 +118,15 @@ const SUBMIT_PASSWORD = `() => {
 
 export async function waitForStage(
   view: ServiceView,
-  stage: 'start' | 'phone' | 'password',
+  stage: 'start' | 'phone' | 'password' | 'code',
   stop: () => boolean,
   timeoutMs = 45_000,
 ) {
+  const detector = stage === 'code' ? AT_CODE_FORM : AT_STAGE;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (stop()) throw new Error('Stopped');
-    if (await view.evaluate<boolean>(AT_STAGE, stage)) return;
+    if (await view.evaluate<boolean>(detector, stage)) return;
     await sleep(250);
   }
   throw new Error(`OpenAI: ${stage} stage not reached`);
@@ -169,10 +184,12 @@ export const openaiService: AutomationService = {
     }
     if (!await view.evaluate<boolean>(SUBMIT_PASSWORD)) throw new Error('OpenAI: password continue button not found');
     await log('password submitted');
-    // The next page asks for a code. Do not interact with it; just let it settle
-    // before the engine returns to the login URL for the next attempt.
+    // Wait for the "Check your phone" page itself, then stay there without
+    // interacting before the engine returns to the login URL.
+    await waitForStage(view, 'code', stop);
+    await log('code form reached');
     await sleepStoppable(CODE_FORM_WAIT_MS, stop);
-    await log(`code form left untouched for ${CODE_FORM_WAIT_MS}ms`);
+    await log(`code form left untouched for ${CODE_FORM_WAIT_MS}ms after loading`);
 
     if (stop()) return;
   },
