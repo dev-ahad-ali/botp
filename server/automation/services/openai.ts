@@ -47,49 +47,6 @@ const CLICK_PHONE = `() => {
   return false;
 }`;
 
-const OPEN_COUNTRY = `() => {
-  const picker = document.querySelector('.PhoneInput [aria-haspopup="dialog"], [aria-haspopup="dialog"]');
-  if (!picker) return false;
-  picker.click();
-  return true;
-}`;
-
-const READ_COUNTRY = `() => {
-  const picker = document.querySelector('[aria-haspopup="dialog"]');
-  return ((picker && (picker.textContent || picker.innerText)) || '').replace(/\\s+/g, ' ').trim();
-}`;
-
-const FILTER_COUNTRY = `(arg) => {
-  const set = ${SET_VALUE};
-  const scope = document.querySelector('[role="dialog"]') || document;
-  const input = Array.from(scope.querySelectorAll('input')).find((el) =>
-    /search|country/i.test((el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')));
-  return input ? set(input, arg.query) : false;
-}`;
-
-const SELECT_COUNTRY = `(arg) => {
-  const normalize = (s) => (s || '').toLowerCase().replace(/[^a-z0-9+]/g, '');
-  const names = [arg.country, arg.countryCode].filter(Boolean).map(normalize)
-    .filter((w) => w.length > 1 && !/^\\d+$/.test(w));
-  const dial = (arg.dialCode || '').replace(/\\D/g, '');
-  const scope = document.querySelector('[role="dialog"]') || document;
-  const options = Array.from(scope.querySelectorAll(
-    '[role="option"], [role="listitem"], [data-radix-collection-item], li, button',
-  ))
-    .filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
-    .map((el) => ({ el, text: ((el.textContent || el.innerText || '') + '').trim().replace(/\\s+/g, ' ') }))
-    .filter((o) => o.text && o.text.length < 120 && (/\\+\\d+/.test(o.text) || names.some((w) => normalize(o.text).includes(w))));
-  const match = options.find((o) => names.some((w) => normalize(o.text).includes(w)))
-    || (dial && options.find((o) => {
-      const optionDial = ((o.text.match(/\\+\\d+/) || [''])[0] || '').replace(/\\D/g, '');
-      return optionDial === dial || normalize(o.text).includes(dial);
-    }));
-  if (!match) return '';
-  match.el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-  match.el.click();
-  return match.text;
-}`;
-
 const FILL_PHONE = `(arg) => {
   const set = ${SET_VALUE};
   const input = document.querySelector('#login-phone')
@@ -182,42 +139,22 @@ export const openaiService: AutomationService = {
     await waitForStage(view, 'phone', stop);
     await pause(stop);
 
-    // The country picker is a Radix dialog that is only rendered after the click.
-    let opened = false;
-    for (let attempt = 0; attempt < 10 && !opened; attempt += 1) {
-      opened = await view.evaluate<boolean>(OPEN_COUNTRY);
-      if (!opened) await pause(stop);
-    }
+    // OpenAI auto-detects the country from the full number, so no picker interaction is needed.
+    const dialPrefix = (number.dialCode || '').trim();
+    const withPlus = dialPrefix && !dialPrefix.startsWith('+') ? `+${dialPrefix}` : dialPrefix;
+    const fullNumber = number.full || (withPlus ? `${withPlus}${number.national}` : number.phone);
+    await view.evaluate<boolean>(FILL_PHONE, { phone: fullNumber });
     await pause(stop);
-
-    const countryArgs = {
-      country: number.country,
-      countryCode: number.countryCode,
-      dialCode: number.dialCode,
-    };
-    let selectedCountry = '';
-    for (const query of [number.country, number.dialCode].filter(Boolean)) {
-      await view.evaluate<boolean>(FILTER_COUNTRY, { query });
-      await pause(stop);
-      selectedCountry = await view.evaluate<string>(SELECT_COUNTRY, countryArgs);
-      if (selectedCountry) break;
+    // Give the input time to parse the country code and reformat the value.
+    await sleepStoppable(800, stop);
+    const entered = await view.evaluate<string>(READ_PHONE);
+    const digits = (value: string) => (value || '').replace(/\D/g, '');
+    if (digits(entered) !== digits(fullNumber)) {
+      throw new Error('OpenAI: full phone number was not entered');
     }
-    const dialDigits = (number.dialCode || '').replace(/\D/g, '');
-    await pause(stop);
-    const currentCountry = await view.evaluate<string>(READ_COUNTRY);
-    if (!selectedCountry && (!dialDigits || !currentCountry.includes(`+${dialDigits}`))) {
-      throw new Error('OpenAI: country was not selected');
-    }
-    await log('country selected', { selectedCountry: selectedCountry || currentCountry, dialCode: number.dialCode });
-    await pause(stop);
-
-    await view.evaluate<boolean>(FILL_PHONE, { phone: number.national });
-    await pause(stop);
-    if ((await view.evaluate<string>(READ_PHONE)) !== number.national) {
-      throw new Error('OpenAI: phone was not entered');
-    }
+    await log(`full number entered: ${fullNumber} (country auto-detected by OpenAI)`);
     if (!await view.evaluate<boolean>(SUBMIT_PHONE)) throw new Error('OpenAI: phone continue button not found');
-    await log(`phone submitted: ${number.phone}`);
+    await log(`phone submitted: ${fullNumber}`);
     await pause(stop);
 
     await waitForStage(view, 'password', stop);
