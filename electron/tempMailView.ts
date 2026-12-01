@@ -300,17 +300,26 @@ function isAllowedTempUrl(url: string) {
   }
 }
 
+function isAbortError(error: unknown) {
+  return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: string }).code === 'ERR_ABORTED';
+}
+
 export async function openSite(url: string) {
   if (!url) throw new Error('Temp mail URL is not configured');
   if (!isAllowedTempUrl(url)) throw new Error('Temp mail: only the inbox and opened messages are allowed');
   const current = await ensureView();
-  if (siteUrl !== url) {
-    await current.webContents.loadURL(url);
-    siteUrl = url;
-    if (!/\/view\//.test(url)) {
-      inboxUrl = url;
-      if (!homeUrl) homeUrl = url;
+  if (current.webContents.getURL() !== url && siteUrl !== url) {
+    try {
+      await current.webContents.loadURL(url);
+    } catch (error) {
+      // Redirects or a superseding navigation can abort an in-flight load.
+      if (!isAbortError(error)) throw error;
     }
+  }
+  siteUrl = url;
+  if (!/\/view\//.test(url)) {
+    inboxUrl = url;
+    if (!homeUrl) homeUrl = url;
   }
   return current;
 }

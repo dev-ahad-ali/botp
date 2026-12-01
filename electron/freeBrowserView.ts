@@ -38,10 +38,20 @@ async function ensureView() {
   return view;
 }
 
+function isAbortError(error: unknown) {
+  return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: string }).code === 'ERR_ABORTED';
+}
+
 export async function openSite(url: string) {
   if (!url) throw new Error('Free browser URL is not configured');
   const current = await ensureView();
-  if (current.webContents.getURL() !== url) await current.webContents.loadURL(url);
+  if (current.webContents.getURL() !== url) {
+    try {
+      await current.webContents.loadURL(url);
+    } catch (error) {
+      if (!isAbortError(error)) throw error;
+    }
+  }
   return current;
 }
 

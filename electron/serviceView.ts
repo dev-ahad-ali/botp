@@ -43,14 +43,23 @@ async function ensureView() {
   return view;
 }
 
+function isAbortError(error: unknown) {
+  return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: string }).code === 'ERR_ABORTED';
+}
+
 /** Loads a URL without attaching the view. Used by the automation engine. */
 export async function openSite(url: string) {
   if (!url) throw new Error('Service URL is not configured');
   const current = await ensureView();
-  if (siteUrl !== url) {
+  const currentUrl = current.webContents.getURL();
+  if (currentUrl === url || siteUrl === url) return current;
+  try {
     await current.webContents.loadURL(url);
-    siteUrl = url;
+  } catch (error) {
+    // Redirects or a superseding navigation can abort an in-flight load.
+    if (!isAbortError(error)) throw error;
   }
+  siteUrl = url;
   return current;
 }
 
@@ -115,7 +124,11 @@ export async function reset() {
   if (!startUrl) return;
   const current = await ensureView();
   // Always reload: the form may still be on the start URL after an in-page navigation.
-  await current.webContents.loadURL(startUrl);
+  try {
+    await current.webContents.loadURL(startUrl);
+  } catch (error) {
+    if (!isAbortError(error)) throw error;
+  }
   siteUrl = startUrl;
   win?.webContents.send('serviceSite:url', startUrl);
 }
