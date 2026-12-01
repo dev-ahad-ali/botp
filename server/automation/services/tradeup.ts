@@ -74,47 +74,62 @@ const SELECT_COUNTRY = `(arg) => {
   const dial = String(arg.dialCode || '').replace(/[^\\d+]/g, '');
   const dialDigits = dial.replace(/\\D/g, '');
   const code = String(arg.countryCode || '').toLowerCase();
-  const name = normalize(arg.country);
+  const name = String(arg.country || '').trim();
+  const visible = (el) => !!(el && el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden');
+  const set = (el, value) => {
+    if (!el) return false;
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+    if (desc && desc.set) desc.set.call(el, value); else el.value = value;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    el.dispatchEvent(new Event('keyup', { bubbles: true }));
+    return true;
+  };
 
   const select = document.querySelector('.tel-code-select');
   if (!select) return false;
-  select.click();
+  const panel = document.querySelector('.tel-code-panel');
+  const panelVisible = !!(panel && visible(panel));
+  if (!panelVisible) {
+    select.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+    select.click();
+  }
 
-  const visible = (el) => !!(el && el.offsetParent !== null);
-  const candidates = Array.from(document.querySelectorAll('li,div,span,p,a')).filter((el) => {
-    if (!visible(el)) return false;
-    const t = (el.textContent || '').replace(/\\s+/g, ' ').trim();
-    return t.length > 0 && t.length < 80 && /\\+\\d/.test(t);
-  });
+  const search = (document.querySelector('.tel-code-panel') || document.body)
+    .querySelector('input[name="search-country-region"], input[placeholder*="Country/Region" i], .tel-code-input input');
+  const query = name || dial || code;
+  if (search && query && search.value !== query) {
+    search.focus();
+    set(search, query);
+  }
+
+  const candidates = () => Array.from(document.querySelectorAll('.tel-code-list .cell, .tel-code-panel li, .tel-code-panel .cell'))
+    .filter((el) => visible(el));
 
   const score = (el) => {
     const raw = (el.textContent || '').replace(/\\s+/g, ' ').trim();
     const t = normalize(raw);
     let s = 0;
-    if (dial && (t.includes(normalize(dial)) || raw.includes(dial))) s += 100;
-    if (dialDigits && t.includes(dialDigits)) s += 80;
+    if (name && t.includes(normalize(name))) s += 120;
+    if (dial && (t.includes(normalize(dial)) || raw.includes(dial))) s += 110;
+    if (dialDigits && t.includes(dialDigits)) s += 100;
     if (code && new RegExp('\\\\b' + code + '\\\\b', 'i').test(raw)) s += 60;
-    if (name && t.includes(name)) s += 60;
     return s;
   };
 
   let best = null;
   let bestScore = 0;
-  for (const el of candidates) {
+  for (const el of candidates()) {
     const s = score(el);
     if (s > bestScore) { best = el; bestScore = s; }
   }
-  if (best && bestScore > 0) { best.click(); return (best.textContent || '').trim(); }
-
-  // Fallback: try setting visible text if it's an input-like custom control.
-  if (select.tagName === 'INPUT') {
-    const proto = HTMLInputElement.prototype;
-    Object.getOwnPropertyDescriptor(proto, 'value').set.call(select, dial || code || name);
-    select.dispatchEvent(new Event('input', { bubbles: true }));
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-    return select.value;
+  if (best && bestScore > 0) {
+    best.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+    best.click();
+    return (best.textContent || '').replace(/\\s+/g, ' ').trim();
   }
-  return false;
+  return query ? 'typed:' + query : '';
 }`;
 
 const FILL_FORM = `(arg) => {
@@ -200,8 +215,19 @@ export const tradeupService: AutomationService = {
       countryCode: number.countryCode,
       dialCode: number.dialCode,
     }).catch(() => false);
-    await log('country selected', { selectedCountry: selectedCountry || number.dialCode || number.country });
-    await pause(stop);
+
+    // The country list can render asynchronously after search input.
+    let resolvedCountry = selectedCountry;
+    if (typeof resolvedCountry === 'string' && resolvedCountry.startsWith('typed:')) {
+      await sleepStoppable(900, stop);
+      resolvedCountry = await view.evaluate<string | false>(SELECT_COUNTRY, {
+        country: number.country,
+        countryCode: number.countryCode,
+        dialCode: number.dialCode,
+      }).catch(() => false);
+    }
+    await log('country selected', { selectedCountry: resolvedCountry || number.dialCode || number.country });
+    await sleepStoppable(500, stop);
 
     await view.evaluate<boolean>(FILL_FORM, { phone: number.national, password });
     await pause(stop);
