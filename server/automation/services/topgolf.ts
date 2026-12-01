@@ -29,42 +29,60 @@ const AT_STAGE = `(stage) => {
 
 const SET_VALUE = `(el, value) => {
   if (!el) return false;
-  const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const tag = el.tagName;
+  const proto = tag === 'SELECT'
+    ? HTMLSelectElement.prototype
+    : tag === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   const desc = Object.getOwnPropertyDescriptor(proto, 'value');
   if (desc && desc.set) desc.set.call(el, value); else el.value = value;
   el.dispatchEvent(new Event('input', { bubbles: true }));
   el.dispatchEvent(new Event('change', { bubbles: true }));
-  el.dispatchEvent(new Event('blur', { bubbles: true }));
+  if (tag !== 'SELECT') el.dispatchEvent(new Event('blur', { bubbles: true }));
   return true;
 }`;
 
 const SELECT_COUNTRY = `(arg) => {
   const select = document.querySelector('#phone-country');
-  if (!select) return false;
-  const dialDigits = String(arg.dialCode || '').replace(/\\D/g, '');
-  const code = String(arg.countryCode || '').toUpperCase();
-  const name = String(arg.country || '').toLowerCase();
+  if (!select) return { ok: false, reason: 'select not found' };
   const options = Array.from(select.options || []);
-  let best = options.find((o) => code && o.value.toUpperCase() === code) || null;
-  if (!best) {
-    best = options.find((o) => {
-      const text = (o.textContent || '').toLowerCase();
-      return (dialDigits && text.includes('+' + dialDigits)) || (name && text.includes(name));
+  const clean = (value) => String(value || '').trim();
+  const norm = (value) => clean(value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const dialDigits = clean(arg.dialCode).replace(/\\D/g, '');
+  const country = clean(arg.country);
+  const codes = [clean(arg.countryCode), country, ...(Array.isArray(arg.codes) ? arg.codes : [])]
+    .map((value) => value.toUpperCase())
+    .filter((value) => /^[A-Z]{2}$/.test(value));
+
+  let best = null;
+  for (const code of codes) {
+    best = options.find((option) => clean(option.value).toUpperCase() === code) || null;
+    if (best) break;
+  }
+
+  if (!best && country) {
+    const wanted = norm(country);
+    best = options.find((option) => {
+      const text = norm(option.textContent || '');
+      return text === wanted || text.startsWith(wanted) || text.includes(wanted);
     }) || null;
   }
-  if (!best) return false;
+
+  if (!best && dialDigits) {
+    best = options.find((option) => norm(option.textContent || '').includes(dialDigits)) || null;
+  }
+
+  if (!best) return { ok: false, reason: 'country option not found' };
   const set = ${SET_VALUE};
   set(select, best.value);
-  select.value = best.value;
-  select.dispatchEvent(new Event('input', { bubbles: true }));
-  select.dispatchEvent(new Event('change', { bubbles: true }));
-  return best.textContent?.trim() || best.value;
+  return { ok: true, value: best.value, label: clean(best.textContent || best.value) };
 }`;
 
 const FILL_PHONE = `(arg) => {
   const set = ${SET_VALUE};
   const input = document.querySelector('#phone');
-  return set(input, arg.phone);
+  // The API's national number may contain brackets, spaces or hyphens; the field wants digits only.
+  const digits = String(arg.phone || '').replace(/\\D/g, '');
+  return set(input, digits);
 }`;
 
 const READ_STATE = `() => {
@@ -85,6 +103,31 @@ const SUBMIT = `() => {
   if (btn && !btn.disabled) { btn.click(); return true; }
   return false;
 }`;
+
+type CountrySelection = { ok: boolean; value?: string; label?: string; reason?: string };
+
+function isoCodes(number: { countryCode?: string; country?: string; raw?: unknown }): string[] {
+  const raw = (number.raw ?? {}) as Record<string, any>;
+  const payload = (raw.data ?? raw) as Record<string, any>;
+  const nested = (payload.country && typeof payload.country === 'object' ? payload.country : {}) as Record<string, any>;
+  const candidates = [
+    number.countryCode,
+    number.country,
+    payload.country_code,
+    payload.countryCode,
+    payload.iso,
+    payload.iso_code,
+    payload.alpha2,
+    payload.cc,
+    nested.code,
+    nested.country_code,
+    nested.iso,
+    nested.alpha2,
+  ];
+  return candidates
+    .filter((value): value is string => typeof value === 'string' && /^[A-Za-z]{2}$/.test(value.trim()))
+    .map((value) => value.trim().toUpperCase());
+}
 
 async function waitForStage(view: ServiceView, stage: 'phone' | 'next', stop: () => boolean, timeoutMs = 45_000) {
   const deadline = Date.now() + timeoutMs;
@@ -113,11 +156,13 @@ export const topgolfService: AutomationService = {
     await waitForStage(view, 'phone', stop);
     await pause(stop);
 
-    const selectedCountry = await view.evaluate<string | false>(SELECT_COUNTRY, {
+    const codes = isoCodes(number);
+    const selectedCountry: CountrySelection = await view.evaluate<CountrySelection>(SELECT_COUNTRY, {
       country: number.country,
       countryCode: number.countryCode,
       dialCode: number.dialCode,
-    }).catch(() => false);
+      codes,
+    }).catch((): CountrySelection => ({ ok: false, reason: 'evaluate failed' }));
     await sleepStoppable(600, stop);
 
     await view.evaluate<boolean>(FILL_PHONE, { phone: number.national }).catch(() => false);
@@ -125,6 +170,9 @@ export const topgolfService: AutomationService = {
 
     const state = await view.evaluate<{ country: string; countryValue: string; phone: string }>(READ_STATE).catch(() => ({ country: '', countryValue: '', phone: '' }));
     const dialDigits = String(number.dialCode || '').replace(/\D/g, '');
+    if (selectedCountry.ok && selectedCountry.value && state.countryValue.toUpperCase() !== selectedCountry.value.toUpperCase()) {
+      throw new Error(`Topgolf: country was not selected correctly (${state.country || state.countryValue || 'empty'})`);
+    }
     if (dialDigits && !state.country.includes(`+${dialDigits}`) && !state.country.includes(dialDigits)) {
       throw new Error(`Topgolf: country was not selected correctly (${state.country || 'empty'})`);
     }
@@ -134,7 +182,10 @@ export const topgolfService: AutomationService = {
       throw new Error('Topgolf: national number was not entered');
     }
 
-    await log('country and phone entered', { selectedCountry: selectedCountry || state.country, phone: state.phone });
+    await log('country and phone entered', {
+      selectedCountry: selectedCountry.ok ? (selectedCountry.label || selectedCountry.value) : (state.country || selectedCountry.reason),
+      phone: state.phone,
+    });
 
     const submitDeadline = Date.now() + 10_000;
     let submitted = false;
