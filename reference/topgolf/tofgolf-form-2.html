@@ -1,0 +1,1240 @@
+<html lang="en"><head>
+    <meta charset="UTF-8">
+    <!-- Native sign-in POSTs need a same-origin Origin header for CSRF validation. -->
+    <meta name="referrer" content="strict-origin">
+    <link rel="icon" type="image/svg+xml" href="/releases/819d712e918d2f261d720289aa2c0b81a0098021/favicon.svg">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <style>
+      body { margin: 0; color: #0d1117; font-family: Roboto, Arial, sans-serif; }
+      .startup-shell { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; background: linear-gradient(to bottom, #fff, #ebf2ff); }
+      .startup-brand { background: #050786; color: white; }
+      .startup-brand-inner { box-sizing: border-box; display: flex; align-items: center; gap: 8px; max-width: 1120px; margin-inline: auto; min-height: calc(100px + env(safe-area-inset-top, 0px)); padding: calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) 16px calc(16px + env(safe-area-inset-left, 0px)); font: 500 .9375rem/1.333 Topgolf, sans-serif; }
+      .startup-loading { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: 32px 16px calc(32px + env(safe-area-inset-bottom, 0px)); text-align: center; }
+      .startup-loading-inner { margin-top: max(0px, calc(min(18.6vh, 157px) - 32px)); }
+      .startup-loading h1 { margin: 0; font: 900 1.25rem/1.6 ShieldSansBlack, sans-serif; overflow-wrap: anywhere; }
+      .startup-loading img { display: block; margin-inline: auto; }
+      @media (min-width: 600px) { .startup-brand-inner { padding-inline: calc(32px + env(safe-area-inset-left, 0px)) calc(32px + env(safe-area-inset-right, 0px)); } }
+      @media (max-height: 500px) { .startup-loading-inner { margin-top: 0; } }
+    </style>
+    <title>Topgolf sign-in</title>
+    <script type="module" crossorigin="" src="/releases/819d712e918d2f261d720289aa2c0b81a0098021/assets/index-wGPiJGX_.js"></script>
+    <link rel="stylesheet" crossorigin="" href="/releases/819d712e918d2f261d720289aa2c0b81a0098021/assets/index-DMXde3Nc.css">
+  <style id="vuetify-theme-stylesheet" type="text/css">:root {
+      --v-theme-background: 255,255,255;
+      --v-theme-background-overlay-multiplier: 1;
+      --v-theme-surface: 5,8,118;
+      --v-theme-surface-overlay-multiplier: 2;
+      --v-theme-surface-bright: 255,255,255;
+      --v-theme-surface-bright-overlay-multiplier: 1;
+      --v-theme-surface-light: 238,238,238;
+      --v-theme-surface-light-overlay-multiplier: 1;
+      --v-theme-surface-variant: 66,66,66;
+      --v-theme-surface-variant-overlay-multiplier: 2;
+      --v-theme-on-surface-variant: 238,238,238;
+      --v-theme-primary: 0,255,255;
+      --v-theme-primary-overlay-multiplier: 1;
+      --v-theme-primary-darken-1: 31,85,146;
+      --v-theme-primary-darken-1-overlay-multiplier: 2;
+      --v-theme-secondary: 10,44,118;
+      --v-theme-secondary-overlay-multiplier: 2;
+      --v-theme-secondary-darken-1: 1,135,134;
+      --v-theme-secondary-darken-1-overlay-multiplier: 1;
+      --v-theme-error: 176,0,32;
+      --v-theme-error-overlay-multiplier: 2;
+      --v-theme-info: 35,240,229;
+      --v-theme-info-overlay-multiplier: 1;
+      --v-theme-success: 76,175,80;
+      --v-theme-success-overlay-multiplier: 1;
+      --v-theme-warning: 255,255,0;
+      --v-theme-warning-overlay-multiplier: 1;
+      --v-theme-accent: 255,255,0;
+      --v-theme-accent-overlay-multiplier: 1;
+      --v-theme-background-overlay: 13,17,23;
+      --v-theme-background-overlay-overlay-multiplier: 2;
+      --v-theme-black: 0,0,0;
+      --v-theme-black-overlay-multiplier: 2;
+      --v-theme-primary-black: 21,34,46;
+      --v-theme-primary-black-overlay-multiplier: 2;
+      --v-theme-blue-darker-1: 10,44,118;
+      --v-theme-blue-darker-1-overlay-multiplier: 2;
+      --v-theme-cobalt: 0,4,255;
+      --v-theme-cobalt-overlay-multiplier: 2;
+      --v-theme-cobalt-600: 6,12,205;
+      --v-theme-cobalt-600-overlay-multiplier: 2;
+      --v-theme-cobalt-20: 245,249,255;
+      --v-theme-cobalt-20-overlay-multiplier: 1;
+      --v-theme-cobalt-light: 133,170,255;
+      --v-theme-cobalt-light-overlay-multiplier: 1;
+      --v-theme-cobalt-lighter-1: 179,205,255;
+      --v-theme-cobalt-lighter-1-overlay-multiplier: 1;
+      --v-theme-cobalt-tint-100: 213,229,255;
+      --v-theme-cobalt-tint-100-overlay-multiplier: 1;
+      --v-theme-cobalt-tint-150: 205,222,255;
+      --v-theme-cobalt-tint-150-overlay-multiplier: 1;
+      --v-theme-cobalt-tint-200: 179,205,255;
+      --v-theme-cobalt-tint-200-overlay-multiplier: 1;
+      --v-theme-cobalt-tint-50: 232,241,255;
+      --v-theme-cobalt-tint-50-overlay-multiplier: 1;
+      --v-theme-coral: 255,75,98;
+      --v-theme-coral-overlay-multiplier: 1;
+      --v-theme-divider: 58,63,68;
+      --v-theme-divider-overlay-multiplier: 2;
+      --v-theme-golf: 0,110,45;
+      --v-theme-golf-overlay-multiplier: 2;
+      --v-theme-lemon: 255,255,0;
+      --v-theme-lemon-overlay-multiplier: 1;
+      --v-theme-muted: 154,165,177;
+      --v-theme-muted-overlay-multiplier: 1;
+      --v-theme-navy: 5,8,118;
+      --v-theme-navy-overlay-multiplier: 2;
+      --v-theme-neon: 0,255,255;
+      --v-theme-neon-overlay-multiplier: 1;
+      --v-theme-on-background: 232,234,237;
+      --v-theme-on-surface: 255,255,255;
+      --v-theme-purple: 142,0,192;
+      --v-theme-purple-overlay-multiplier: 2;
+      --v-theme-primary-sand: 244,242,239;
+      --v-theme-primary-sand-overlay-multiplier: 1;
+      --v-theme-text-secondary: 207,216,220;
+      --v-theme-text-secondary-overlay-multiplier: 1;
+      --v-theme-red: 255,75,98;
+      --v-theme-red-overlay-multiplier: 1;
+      --v-theme-sand: 193,188,181;
+      --v-theme-sand-overlay-multiplier: 1;
+      --v-theme-soft-black: 13,17,23;
+      --v-theme-soft-black-overlay-multiplier: 2;
+      --v-theme-soft-black-tint-400: 191,195,198;
+      --v-theme-soft-black-tint-400-overlay-multiplier: 1;
+      --v-theme-soft-black-tint-500: 154,154,154;
+      --v-theme-soft-black-tint-500-overlay-multiplier: 1;
+      --v-theme-soft-black-tint-600: 111,115,118;
+      --v-theme-soft-black-tint-600-overlay-multiplier: 2;
+      --v-theme-soft-black-tint-700: 95,106,114;
+      --v-theme-soft-black-tint-700-overlay-multiplier: 2;
+      --v-theme-soft-black-tint-800: 13,17,23;
+      --v-theme-soft-black-tint-800-overlay-multiplier: 2;
+      --v-theme-tiger: 255,113,69;
+      --v-theme-tiger-overlay-multiplier: 1;
+      --v-theme-toggle-unselected: 134,136,139;
+      --v-theme-toggle-unselected-overlay-multiplier: 1;
+      --v-theme-turf: 3,255,0;
+      --v-theme-turf-overlay-multiplier: 1;
+      --v-theme-video-placeholder: 217,217,217;
+      --v-theme-video-placeholder-overlay-multiplier: 1;
+      --v-theme-video-track: 82,89,96;
+      --v-theme-video-track-overlay-multiplier: 2;
+      --v-theme-white: 255,255,255;
+      --v-theme-white-overlay-multiplier: 1;
+      --v-theme-toggle-on: 3,255,0;
+      --v-theme-toggle-on-overlay-multiplier: 1;
+      --v-theme-toggle-off: 161,167,171;
+      --v-theme-toggle-off-overlay-multiplier: 1;
+      --v-theme-on-surface-bright: 0,0,0;
+      --v-theme-on-surface-light: 0,0,0;
+      --v-theme-on-primary: 0,0,0;
+      --v-theme-on-primary-darken-1: 255,255,255;
+      --v-theme-on-secondary: 255,255,255;
+      --v-theme-on-secondary-darken-1: 255,255,255;
+      --v-theme-on-error: 255,255,255;
+      --v-theme-on-info: 0,0,0;
+      --v-theme-on-success: 255,255,255;
+      --v-theme-on-warning: 0,0,0;
+      --v-theme-on-accent: 0,0,0;
+      --v-theme-on-background-overlay: 255,255,255;
+      --v-theme-on-black: 255,255,255;
+      --v-theme-on-primary-black: 255,255,255;
+      --v-theme-on-blue-darker-1: 255,255,255;
+      --v-theme-on-cobalt: 255,255,255;
+      --v-theme-on-cobalt-600: 255,255,255;
+      --v-theme-on-cobalt-20: 0,0,0;
+      --v-theme-on-cobalt-light: 0,0,0;
+      --v-theme-on-cobalt-lighter-1: 0,0,0;
+      --v-theme-on-cobalt-tint-100: 0,0,0;
+      --v-theme-on-cobalt-tint-150: 0,0,0;
+      --v-theme-on-cobalt-tint-200: 0,0,0;
+      --v-theme-on-cobalt-tint-50: 0,0,0;
+      --v-theme-on-coral: 255,255,255;
+      --v-theme-on-divider: 255,255,255;
+      --v-theme-on-golf: 255,255,255;
+      --v-theme-on-lemon: 0,0,0;
+      --v-theme-on-muted: 255,255,255;
+      --v-theme-on-navy: 255,255,255;
+      --v-theme-on-neon: 0,0,0;
+      --v-theme-on-purple: 255,255,255;
+      --v-theme-on-primary-sand: 0,0,0;
+      --v-theme-on-text-secondary: 0,0,0;
+      --v-theme-on-red: 255,255,255;
+      --v-theme-on-sand: 0,0,0;
+      --v-theme-on-soft-black: 255,255,255;
+      --v-theme-on-soft-black-tint-400: 0,0,0;
+      --v-theme-on-soft-black-tint-500: 255,255,255;
+      --v-theme-on-soft-black-tint-600: 255,255,255;
+      --v-theme-on-soft-black-tint-700: 255,255,255;
+      --v-theme-on-soft-black-tint-800: 255,255,255;
+      --v-theme-on-tiger: 255,255,255;
+      --v-theme-on-toggle-unselected: 255,255,255;
+      --v-theme-on-turf: 0,0,0;
+      --v-theme-on-video-placeholder: 0,0,0;
+      --v-theme-on-video-track: 255,255,255;
+      --v-theme-on-white: 0,0,0;
+      --v-theme-on-toggle-on: 0,0,0;
+      --v-theme-on-toggle-off: 255,255,255;
+      --v-border-color: 0, 0, 0;
+      --v-border-opacity: 0.12;
+      --v-high-emphasis-opacity: 0.87;
+      --v-medium-emphasis-opacity: 0.6;
+      --v-disabled-opacity: 0.38;
+      --v-idle-opacity: 0.04;
+      --v-hover-opacity: 0.04;
+      --v-focus-opacity: 0.12;
+      --v-selected-opacity: 0.08;
+      --v-activated-opacity: 0.12;
+      --v-pressed-opacity: 0.12;
+      --v-dragged-opacity: 0.08;
+      --v-theme-kbd: 238, 238, 238;
+      --v-theme-on-kbd: 0, 0, 0;
+      --v-theme-code: 245, 245, 245;
+      --v-theme-on-code: 0, 0, 0;
+    }
+    .v-theme--light {
+      color-scheme: normal;
+      --v-theme-background: 255,255,255;
+      --v-theme-background-overlay-multiplier: 1;
+      --v-theme-surface: 255,255,255;
+      --v-theme-surface-overlay-multiplier: 1;
+      --v-theme-surface-bright: 255,255,255;
+      --v-theme-surface-bright-overlay-multiplier: 1;
+      --v-theme-surface-light: 238,238,238;
+      --v-theme-surface-light-overlay-multiplier: 1;
+      --v-theme-surface-variant: 66,66,66;
+      --v-theme-surface-variant-overlay-multiplier: 2;
+      --v-theme-on-surface-variant: 238,238,238;
+      --v-theme-primary: 24,103,192;
+      --v-theme-primary-overlay-multiplier: 2;
+      --v-theme-primary-darken-1: 31,85,146;
+      --v-theme-primary-darken-1-overlay-multiplier: 2;
+      --v-theme-secondary: 72,169,166;
+      --v-theme-secondary-overlay-multiplier: 1;
+      --v-theme-secondary-darken-1: 1,135,134;
+      --v-theme-secondary-darken-1-overlay-multiplier: 1;
+      --v-theme-error: 176,0,32;
+      --v-theme-error-overlay-multiplier: 2;
+      --v-theme-info: 33,150,243;
+      --v-theme-info-overlay-multiplier: 1;
+      --v-theme-success: 76,175,80;
+      --v-theme-success-overlay-multiplier: 1;
+      --v-theme-warning: 251,140,0;
+      --v-theme-warning-overlay-multiplier: 1;
+      --v-theme-on-background: 0,0,0;
+      --v-theme-on-surface: 0,0,0;
+      --v-theme-on-surface-bright: 0,0,0;
+      --v-theme-on-surface-light: 0,0,0;
+      --v-theme-on-primary: 255,255,255;
+      --v-theme-on-primary-darken-1: 255,255,255;
+      --v-theme-on-secondary: 255,255,255;
+      --v-theme-on-secondary-darken-1: 255,255,255;
+      --v-theme-on-error: 255,255,255;
+      --v-theme-on-info: 255,255,255;
+      --v-theme-on-success: 255,255,255;
+      --v-theme-on-warning: 255,255,255;
+      --v-border-color: 0, 0, 0;
+      --v-border-opacity: 0.12;
+      --v-high-emphasis-opacity: 0.87;
+      --v-medium-emphasis-opacity: 0.6;
+      --v-disabled-opacity: 0.38;
+      --v-idle-opacity: 0.04;
+      --v-hover-opacity: 0.04;
+      --v-focus-opacity: 0.12;
+      --v-selected-opacity: 0.08;
+      --v-activated-opacity: 0.12;
+      --v-pressed-opacity: 0.12;
+      --v-dragged-opacity: 0.08;
+      --v-theme-kbd: 238, 238, 238;
+      --v-theme-on-kbd: 0, 0, 0;
+      --v-theme-code: 245, 245, 245;
+      --v-theme-on-code: 0, 0, 0;
+    }
+    .v-theme--dark {
+      color-scheme: dark;
+      --v-theme-background: 18,18,18;
+      --v-theme-background-overlay-multiplier: 1;
+      --v-theme-surface: 33,33,33;
+      --v-theme-surface-overlay-multiplier: 1;
+      --v-theme-surface-bright: 204,191,214;
+      --v-theme-surface-bright-overlay-multiplier: 2;
+      --v-theme-surface-light: 66,66,66;
+      --v-theme-surface-light-overlay-multiplier: 1;
+      --v-theme-surface-variant: 200,200,200;
+      --v-theme-surface-variant-overlay-multiplier: 2;
+      --v-theme-on-surface-variant: 0,0,0;
+      --v-theme-primary: 33,150,243;
+      --v-theme-primary-overlay-multiplier: 2;
+      --v-theme-primary-darken-1: 39,124,193;
+      --v-theme-primary-darken-1-overlay-multiplier: 2;
+      --v-theme-secondary: 84,182,178;
+      --v-theme-secondary-overlay-multiplier: 2;
+      --v-theme-secondary-darken-1: 72,169,166;
+      --v-theme-secondary-darken-1-overlay-multiplier: 2;
+      --v-theme-error: 207,102,121;
+      --v-theme-error-overlay-multiplier: 2;
+      --v-theme-info: 33,150,243;
+      --v-theme-info-overlay-multiplier: 2;
+      --v-theme-success: 76,175,80;
+      --v-theme-success-overlay-multiplier: 2;
+      --v-theme-warning: 251,140,0;
+      --v-theme-warning-overlay-multiplier: 2;
+      --v-theme-on-background: 255,255,255;
+      --v-theme-on-surface: 255,255,255;
+      --v-theme-on-surface-bright: 0,0,0;
+      --v-theme-on-surface-light: 255,255,255;
+      --v-theme-on-primary: 255,255,255;
+      --v-theme-on-primary-darken-1: 255,255,255;
+      --v-theme-on-secondary: 255,255,255;
+      --v-theme-on-secondary-darken-1: 255,255,255;
+      --v-theme-on-error: 255,255,255;
+      --v-theme-on-info: 255,255,255;
+      --v-theme-on-success: 255,255,255;
+      --v-theme-on-warning: 255,255,255;
+      --v-border-color: 255, 255, 255;
+      --v-border-opacity: 0.12;
+      --v-high-emphasis-opacity: 1;
+      --v-medium-emphasis-opacity: 0.7;
+      --v-disabled-opacity: 0.5;
+      --v-idle-opacity: 0.1;
+      --v-hover-opacity: 0.04;
+      --v-focus-opacity: 0.12;
+      --v-selected-opacity: 0.08;
+      --v-activated-opacity: 0.12;
+      --v-pressed-opacity: 0.16;
+      --v-dragged-opacity: 0.08;
+      --v-theme-kbd: 66, 66, 66;
+      --v-theme-on-kbd: 255, 255, 255;
+      --v-theme-code: 52, 52, 52;
+      --v-theme-on-code: 204, 204, 204;
+    }
+    .v-theme--topGolf {
+      color-scheme: normal;
+      --v-theme-background: 255,255,255;
+      --v-theme-background-overlay-multiplier: 1;
+      --v-theme-surface: 5,8,118;
+      --v-theme-surface-overlay-multiplier: 2;
+      --v-theme-surface-bright: 255,255,255;
+      --v-theme-surface-bright-overlay-multiplier: 1;
+      --v-theme-surface-light: 238,238,238;
+      --v-theme-surface-light-overlay-multiplier: 1;
+      --v-theme-surface-variant: 66,66,66;
+      --v-theme-surface-variant-overlay-multiplier: 2;
+      --v-theme-on-surface-variant: 238,238,238;
+      --v-theme-primary: 0,255,255;
+      --v-theme-primary-overlay-multiplier: 1;
+      --v-theme-primary-darken-1: 31,85,146;
+      --v-theme-primary-darken-1-overlay-multiplier: 2;
+      --v-theme-secondary: 10,44,118;
+      --v-theme-secondary-overlay-multiplier: 2;
+      --v-theme-secondary-darken-1: 1,135,134;
+      --v-theme-secondary-darken-1-overlay-multiplier: 1;
+      --v-theme-error: 176,0,32;
+      --v-theme-error-overlay-multiplier: 2;
+      --v-theme-info: 35,240,229;
+      --v-theme-info-overlay-multiplier: 1;
+      --v-theme-success: 76,175,80;
+      --v-theme-success-overlay-multiplier: 1;
+      --v-theme-warning: 255,255,0;
+      --v-theme-warning-overlay-multiplier: 1;
+      --v-theme-accent: 255,255,0;
+      --v-theme-accent-overlay-multiplier: 1;
+      --v-theme-background-overlay: 13,17,23;
+      --v-theme-background-overlay-overlay-multiplier: 2;
+      --v-theme-black: 0,0,0;
+      --v-theme-black-overlay-multiplier: 2;
+      --v-theme-primary-black: 21,34,46;
+      --v-theme-primary-black-overlay-multiplier: 2;
+      --v-theme-blue-darker-1: 10,44,118;
+      --v-theme-blue-darker-1-overlay-multiplier: 2;
+      --v-theme-cobalt: 0,4,255;
+      --v-theme-cobalt-overlay-multiplier: 2;
+      --v-theme-cobalt-600: 6,12,205;
+      --v-theme-cobalt-600-overlay-multiplier: 2;
+      --v-theme-cobalt-20: 245,249,255;
+      --v-theme-cobalt-20-overlay-multiplier: 1;
+      --v-theme-cobalt-light: 133,170,255;
+      --v-theme-cobalt-light-overlay-multiplier: 1;
+      --v-theme-cobalt-lighter-1: 179,205,255;
+      --v-theme-cobalt-lighter-1-overlay-multiplier: 1;
+      --v-theme-cobalt-tint-100: 213,229,255;
+      --v-theme-cobalt-tint-100-overlay-multiplier: 1;
+      --v-theme-cobalt-tint-150: 205,222,255;
+      --v-theme-cobalt-tint-150-overlay-multiplier: 1;
+      --v-theme-cobalt-tint-200: 179,205,255;
+      --v-theme-cobalt-tint-200-overlay-multiplier: 1;
+      --v-theme-cobalt-tint-50: 232,241,255;
+      --v-theme-cobalt-tint-50-overlay-multiplier: 1;
+      --v-theme-coral: 255,75,98;
+      --v-theme-coral-overlay-multiplier: 1;
+      --v-theme-divider: 58,63,68;
+      --v-theme-divider-overlay-multiplier: 2;
+      --v-theme-golf: 0,110,45;
+      --v-theme-golf-overlay-multiplier: 2;
+      --v-theme-lemon: 255,255,0;
+      --v-theme-lemon-overlay-multiplier: 1;
+      --v-theme-muted: 154,165,177;
+      --v-theme-muted-overlay-multiplier: 1;
+      --v-theme-navy: 5,8,118;
+      --v-theme-navy-overlay-multiplier: 2;
+      --v-theme-neon: 0,255,255;
+      --v-theme-neon-overlay-multiplier: 1;
+      --v-theme-on-background: 232,234,237;
+      --v-theme-on-surface: 255,255,255;
+      --v-theme-purple: 142,0,192;
+      --v-theme-purple-overlay-multiplier: 2;
+      --v-theme-primary-sand: 244,242,239;
+      --v-theme-primary-sand-overlay-multiplier: 1;
+      --v-theme-text-secondary: 207,216,220;
+      --v-theme-text-secondary-overlay-multiplier: 1;
+      --v-theme-red: 255,75,98;
+      --v-theme-red-overlay-multiplier: 1;
+      --v-theme-sand: 193,188,181;
+      --v-theme-sand-overlay-multiplier: 1;
+      --v-theme-soft-black: 13,17,23;
+      --v-theme-soft-black-overlay-multiplier: 2;
+      --v-theme-soft-black-tint-400: 191,195,198;
+      --v-theme-soft-black-tint-400-overlay-multiplier: 1;
+      --v-theme-soft-black-tint-500: 154,154,154;
+      --v-theme-soft-black-tint-500-overlay-multiplier: 1;
+      --v-theme-soft-black-tint-600: 111,115,118;
+      --v-theme-soft-black-tint-600-overlay-multiplier: 2;
+      --v-theme-soft-black-tint-700: 95,106,114;
+      --v-theme-soft-black-tint-700-overlay-multiplier: 2;
+      --v-theme-soft-black-tint-800: 13,17,23;
+      --v-theme-soft-black-tint-800-overlay-multiplier: 2;
+      --v-theme-tiger: 255,113,69;
+      --v-theme-tiger-overlay-multiplier: 1;
+      --v-theme-toggle-unselected: 134,136,139;
+      --v-theme-toggle-unselected-overlay-multiplier: 1;
+      --v-theme-turf: 3,255,0;
+      --v-theme-turf-overlay-multiplier: 1;
+      --v-theme-video-placeholder: 217,217,217;
+      --v-theme-video-placeholder-overlay-multiplier: 1;
+      --v-theme-video-track: 82,89,96;
+      --v-theme-video-track-overlay-multiplier: 2;
+      --v-theme-white: 255,255,255;
+      --v-theme-white-overlay-multiplier: 1;
+      --v-theme-toggle-on: 3,255,0;
+      --v-theme-toggle-on-overlay-multiplier: 1;
+      --v-theme-toggle-off: 161,167,171;
+      --v-theme-toggle-off-overlay-multiplier: 1;
+      --v-theme-on-surface-bright: 0,0,0;
+      --v-theme-on-surface-light: 0,0,0;
+      --v-theme-on-primary: 0,0,0;
+      --v-theme-on-primary-darken-1: 255,255,255;
+      --v-theme-on-secondary: 255,255,255;
+      --v-theme-on-secondary-darken-1: 255,255,255;
+      --v-theme-on-error: 255,255,255;
+      --v-theme-on-info: 0,0,0;
+      --v-theme-on-success: 255,255,255;
+      --v-theme-on-warning: 0,0,0;
+      --v-theme-on-accent: 0,0,0;
+      --v-theme-on-background-overlay: 255,255,255;
+      --v-theme-on-black: 255,255,255;
+      --v-theme-on-primary-black: 255,255,255;
+      --v-theme-on-blue-darker-1: 255,255,255;
+      --v-theme-on-cobalt: 255,255,255;
+      --v-theme-on-cobalt-600: 255,255,255;
+      --v-theme-on-cobalt-20: 0,0,0;
+      --v-theme-on-cobalt-light: 0,0,0;
+      --v-theme-on-cobalt-lighter-1: 0,0,0;
+      --v-theme-on-cobalt-tint-100: 0,0,0;
+      --v-theme-on-cobalt-tint-150: 0,0,0;
+      --v-theme-on-cobalt-tint-200: 0,0,0;
+      --v-theme-on-cobalt-tint-50: 0,0,0;
+      --v-theme-on-coral: 255,255,255;
+      --v-theme-on-divider: 255,255,255;
+      --v-theme-on-golf: 255,255,255;
+      --v-theme-on-lemon: 0,0,0;
+      --v-theme-on-muted: 255,255,255;
+      --v-theme-on-navy: 255,255,255;
+      --v-theme-on-neon: 0,0,0;
+      --v-theme-on-purple: 255,255,255;
+      --v-theme-on-primary-sand: 0,0,0;
+      --v-theme-on-text-secondary: 0,0,0;
+      --v-theme-on-red: 255,255,255;
+      --v-theme-on-sand: 0,0,0;
+      --v-theme-on-soft-black: 255,255,255;
+      --v-theme-on-soft-black-tint-400: 0,0,0;
+      --v-theme-on-soft-black-tint-500: 255,255,255;
+      --v-theme-on-soft-black-tint-600: 255,255,255;
+      --v-theme-on-soft-black-tint-700: 255,255,255;
+      --v-theme-on-soft-black-tint-800: 255,255,255;
+      --v-theme-on-tiger: 255,255,255;
+      --v-theme-on-toggle-unselected: 255,255,255;
+      --v-theme-on-turf: 0,0,0;
+      --v-theme-on-video-placeholder: 0,0,0;
+      --v-theme-on-video-track: 255,255,255;
+      --v-theme-on-white: 0,0,0;
+      --v-theme-on-toggle-on: 0,0,0;
+      --v-theme-on-toggle-off: 255,255,255;
+      --v-border-color: 0, 0, 0;
+      --v-border-opacity: 0.12;
+      --v-high-emphasis-opacity: 0.87;
+      --v-medium-emphasis-opacity: 0.6;
+      --v-disabled-opacity: 0.38;
+      --v-idle-opacity: 0.04;
+      --v-hover-opacity: 0.04;
+      --v-focus-opacity: 0.12;
+      --v-selected-opacity: 0.08;
+      --v-activated-opacity: 0.12;
+      --v-pressed-opacity: 0.12;
+      --v-dragged-opacity: 0.08;
+      --v-theme-kbd: 238, 238, 238;
+      --v-theme-on-kbd: 0, 0, 0;
+      --v-theme-code: 245, 245, 245;
+      --v-theme-on-code: 0, 0, 0;
+    }
+    .bg-background {
+      --v-theme-overlay-multiplier: var(--v-theme-background-overlay-multiplier);
+      background-color: rgb(var(--v-theme-background)) !important;
+      color: rgb(var(--v-theme-on-background)) !important;
+    }
+    .bg-surface {
+      --v-theme-overlay-multiplier: var(--v-theme-surface-overlay-multiplier);
+      background-color: rgb(var(--v-theme-surface)) !important;
+      color: rgb(var(--v-theme-on-surface)) !important;
+    }
+    .bg-surface-bright {
+      --v-theme-overlay-multiplier: var(--v-theme-surface-bright-overlay-multiplier);
+      background-color: rgb(var(--v-theme-surface-bright)) !important;
+      color: rgb(var(--v-theme-on-surface-bright)) !important;
+    }
+    .bg-surface-light {
+      --v-theme-overlay-multiplier: var(--v-theme-surface-light-overlay-multiplier);
+      background-color: rgb(var(--v-theme-surface-light)) !important;
+      color: rgb(var(--v-theme-on-surface-light)) !important;
+    }
+    .bg-surface-variant {
+      --v-theme-overlay-multiplier: var(--v-theme-surface-variant-overlay-multiplier);
+      background-color: rgb(var(--v-theme-surface-variant)) !important;
+      color: rgb(var(--v-theme-on-surface-variant)) !important;
+    }
+    .bg-primary {
+      --v-theme-overlay-multiplier: var(--v-theme-primary-overlay-multiplier);
+      background-color: rgb(var(--v-theme-primary)) !important;
+      color: rgb(var(--v-theme-on-primary)) !important;
+    }
+    .bg-primary-darken-1 {
+      --v-theme-overlay-multiplier: var(--v-theme-primary-darken-1-overlay-multiplier);
+      background-color: rgb(var(--v-theme-primary-darken-1)) !important;
+      color: rgb(var(--v-theme-on-primary-darken-1)) !important;
+    }
+    .bg-secondary {
+      --v-theme-overlay-multiplier: var(--v-theme-secondary-overlay-multiplier);
+      background-color: rgb(var(--v-theme-secondary)) !important;
+      color: rgb(var(--v-theme-on-secondary)) !important;
+    }
+    .bg-secondary-darken-1 {
+      --v-theme-overlay-multiplier: var(--v-theme-secondary-darken-1-overlay-multiplier);
+      background-color: rgb(var(--v-theme-secondary-darken-1)) !important;
+      color: rgb(var(--v-theme-on-secondary-darken-1)) !important;
+    }
+    .bg-error {
+      --v-theme-overlay-multiplier: var(--v-theme-error-overlay-multiplier);
+      background-color: rgb(var(--v-theme-error)) !important;
+      color: rgb(var(--v-theme-on-error)) !important;
+    }
+    .bg-info {
+      --v-theme-overlay-multiplier: var(--v-theme-info-overlay-multiplier);
+      background-color: rgb(var(--v-theme-info)) !important;
+      color: rgb(var(--v-theme-on-info)) !important;
+    }
+    .bg-success {
+      --v-theme-overlay-multiplier: var(--v-theme-success-overlay-multiplier);
+      background-color: rgb(var(--v-theme-success)) !important;
+      color: rgb(var(--v-theme-on-success)) !important;
+    }
+    .bg-warning {
+      --v-theme-overlay-multiplier: var(--v-theme-warning-overlay-multiplier);
+      background-color: rgb(var(--v-theme-warning)) !important;
+      color: rgb(var(--v-theme-on-warning)) !important;
+    }
+    .bg-accent {
+      --v-theme-overlay-multiplier: var(--v-theme-accent-overlay-multiplier);
+      background-color: rgb(var(--v-theme-accent)) !important;
+      color: rgb(var(--v-theme-on-accent)) !important;
+    }
+    .bg-background-overlay {
+      --v-theme-overlay-multiplier: var(--v-theme-background-overlay-overlay-multiplier);
+      background-color: rgb(var(--v-theme-background-overlay)) !important;
+      color: rgb(var(--v-theme-on-background-overlay)) !important;
+    }
+    .bg-black {
+      --v-theme-overlay-multiplier: var(--v-theme-black-overlay-multiplier);
+      background-color: rgb(var(--v-theme-black)) !important;
+      color: rgb(var(--v-theme-on-black)) !important;
+    }
+    .bg-primary-black {
+      --v-theme-overlay-multiplier: var(--v-theme-primary-black-overlay-multiplier);
+      background-color: rgb(var(--v-theme-primary-black)) !important;
+      color: rgb(var(--v-theme-on-primary-black)) !important;
+    }
+    .bg-blue-darker-1 {
+      --v-theme-overlay-multiplier: var(--v-theme-blue-darker-1-overlay-multiplier);
+      background-color: rgb(var(--v-theme-blue-darker-1)) !important;
+      color: rgb(var(--v-theme-on-blue-darker-1)) !important;
+    }
+    .bg-cobalt {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt)) !important;
+      color: rgb(var(--v-theme-on-cobalt)) !important;
+    }
+    .bg-cobalt-600 {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-600-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt-600)) !important;
+      color: rgb(var(--v-theme-on-cobalt-600)) !important;
+    }
+    .bg-cobalt-20 {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-20-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt-20)) !important;
+      color: rgb(var(--v-theme-on-cobalt-20)) !important;
+    }
+    .bg-cobalt-light {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-light-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt-light)) !important;
+      color: rgb(var(--v-theme-on-cobalt-light)) !important;
+    }
+    .bg-cobalt-lighter-1 {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-lighter-1-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt-lighter-1)) !important;
+      color: rgb(var(--v-theme-on-cobalt-lighter-1)) !important;
+    }
+    .bg-cobalt-tint-100 {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-tint-100-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt-tint-100)) !important;
+      color: rgb(var(--v-theme-on-cobalt-tint-100)) !important;
+    }
+    .bg-cobalt-tint-150 {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-tint-150-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt-tint-150)) !important;
+      color: rgb(var(--v-theme-on-cobalt-tint-150)) !important;
+    }
+    .bg-cobalt-tint-200 {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-tint-200-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt-tint-200)) !important;
+      color: rgb(var(--v-theme-on-cobalt-tint-200)) !important;
+    }
+    .bg-cobalt-tint-50 {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-tint-50-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt-tint-50)) !important;
+      color: rgb(var(--v-theme-on-cobalt-tint-50)) !important;
+    }
+    .bg-coral {
+      --v-theme-overlay-multiplier: var(--v-theme-coral-overlay-multiplier);
+      background-color: rgb(var(--v-theme-coral)) !important;
+      color: rgb(var(--v-theme-on-coral)) !important;
+    }
+    .bg-divider {
+      --v-theme-overlay-multiplier: var(--v-theme-divider-overlay-multiplier);
+      background-color: rgb(var(--v-theme-divider)) !important;
+      color: rgb(var(--v-theme-on-divider)) !important;
+    }
+    .bg-golf {
+      --v-theme-overlay-multiplier: var(--v-theme-golf-overlay-multiplier);
+      background-color: rgb(var(--v-theme-golf)) !important;
+      color: rgb(var(--v-theme-on-golf)) !important;
+    }
+    .bg-lemon {
+      --v-theme-overlay-multiplier: var(--v-theme-lemon-overlay-multiplier);
+      background-color: rgb(var(--v-theme-lemon)) !important;
+      color: rgb(var(--v-theme-on-lemon)) !important;
+    }
+    .bg-muted {
+      --v-theme-overlay-multiplier: var(--v-theme-muted-overlay-multiplier);
+      background-color: rgb(var(--v-theme-muted)) !important;
+      color: rgb(var(--v-theme-on-muted)) !important;
+    }
+    .bg-navy {
+      --v-theme-overlay-multiplier: var(--v-theme-navy-overlay-multiplier);
+      background-color: rgb(var(--v-theme-navy)) !important;
+      color: rgb(var(--v-theme-on-navy)) !important;
+    }
+    .bg-neon {
+      --v-theme-overlay-multiplier: var(--v-theme-neon-overlay-multiplier);
+      background-color: rgb(var(--v-theme-neon)) !important;
+      color: rgb(var(--v-theme-on-neon)) !important;
+    }
+    .bg-purple {
+      --v-theme-overlay-multiplier: var(--v-theme-purple-overlay-multiplier);
+      background-color: rgb(var(--v-theme-purple)) !important;
+      color: rgb(var(--v-theme-on-purple)) !important;
+    }
+    .bg-primary-sand {
+      --v-theme-overlay-multiplier: var(--v-theme-primary-sand-overlay-multiplier);
+      background-color: rgb(var(--v-theme-primary-sand)) !important;
+      color: rgb(var(--v-theme-on-primary-sand)) !important;
+    }
+    .bg-text-secondary {
+      --v-theme-overlay-multiplier: var(--v-theme-text-secondary-overlay-multiplier);
+      background-color: rgb(var(--v-theme-text-secondary)) !important;
+      color: rgb(var(--v-theme-on-text-secondary)) !important;
+    }
+    .bg-red {
+      --v-theme-overlay-multiplier: var(--v-theme-red-overlay-multiplier);
+      background-color: rgb(var(--v-theme-red)) !important;
+      color: rgb(var(--v-theme-on-red)) !important;
+    }
+    .bg-sand {
+      --v-theme-overlay-multiplier: var(--v-theme-sand-overlay-multiplier);
+      background-color: rgb(var(--v-theme-sand)) !important;
+      color: rgb(var(--v-theme-on-sand)) !important;
+    }
+    .bg-soft-black {
+      --v-theme-overlay-multiplier: var(--v-theme-soft-black-overlay-multiplier);
+      background-color: rgb(var(--v-theme-soft-black)) !important;
+      color: rgb(var(--v-theme-on-soft-black)) !important;
+    }
+    .bg-soft-black-tint-400 {
+      --v-theme-overlay-multiplier: var(--v-theme-soft-black-tint-400-overlay-multiplier);
+      background-color: rgb(var(--v-theme-soft-black-tint-400)) !important;
+      color: rgb(var(--v-theme-on-soft-black-tint-400)) !important;
+    }
+    .bg-soft-black-tint-500 {
+      --v-theme-overlay-multiplier: var(--v-theme-soft-black-tint-500-overlay-multiplier);
+      background-color: rgb(var(--v-theme-soft-black-tint-500)) !important;
+      color: rgb(var(--v-theme-on-soft-black-tint-500)) !important;
+    }
+    .bg-soft-black-tint-600 {
+      --v-theme-overlay-multiplier: var(--v-theme-soft-black-tint-600-overlay-multiplier);
+      background-color: rgb(var(--v-theme-soft-black-tint-600)) !important;
+      color: rgb(var(--v-theme-on-soft-black-tint-600)) !important;
+    }
+    .bg-soft-black-tint-700 {
+      --v-theme-overlay-multiplier: var(--v-theme-soft-black-tint-700-overlay-multiplier);
+      background-color: rgb(var(--v-theme-soft-black-tint-700)) !important;
+      color: rgb(var(--v-theme-on-soft-black-tint-700)) !important;
+    }
+    .bg-soft-black-tint-800 {
+      --v-theme-overlay-multiplier: var(--v-theme-soft-black-tint-800-overlay-multiplier);
+      background-color: rgb(var(--v-theme-soft-black-tint-800)) !important;
+      color: rgb(var(--v-theme-on-soft-black-tint-800)) !important;
+    }
+    .bg-tiger {
+      --v-theme-overlay-multiplier: var(--v-theme-tiger-overlay-multiplier);
+      background-color: rgb(var(--v-theme-tiger)) !important;
+      color: rgb(var(--v-theme-on-tiger)) !important;
+    }
+    .bg-toggle-unselected {
+      --v-theme-overlay-multiplier: var(--v-theme-toggle-unselected-overlay-multiplier);
+      background-color: rgb(var(--v-theme-toggle-unselected)) !important;
+      color: rgb(var(--v-theme-on-toggle-unselected)) !important;
+    }
+    .bg-turf {
+      --v-theme-overlay-multiplier: var(--v-theme-turf-overlay-multiplier);
+      background-color: rgb(var(--v-theme-turf)) !important;
+      color: rgb(var(--v-theme-on-turf)) !important;
+    }
+    .bg-video-placeholder {
+      --v-theme-overlay-multiplier: var(--v-theme-video-placeholder-overlay-multiplier);
+      background-color: rgb(var(--v-theme-video-placeholder)) !important;
+      color: rgb(var(--v-theme-on-video-placeholder)) !important;
+    }
+    .bg-video-track {
+      --v-theme-overlay-multiplier: var(--v-theme-video-track-overlay-multiplier);
+      background-color: rgb(var(--v-theme-video-track)) !important;
+      color: rgb(var(--v-theme-on-video-track)) !important;
+    }
+    .bg-white {
+      --v-theme-overlay-multiplier: var(--v-theme-white-overlay-multiplier);
+      background-color: rgb(var(--v-theme-white)) !important;
+      color: rgb(var(--v-theme-on-white)) !important;
+    }
+    .bg-toggle-on {
+      --v-theme-overlay-multiplier: var(--v-theme-toggle-on-overlay-multiplier);
+      background-color: rgb(var(--v-theme-toggle-on)) !important;
+      color: rgb(var(--v-theme-on-toggle-on)) !important;
+    }
+    .bg-toggle-off {
+      --v-theme-overlay-multiplier: var(--v-theme-toggle-off-overlay-multiplier);
+      background-color: rgb(var(--v-theme-toggle-off)) !important;
+      color: rgb(var(--v-theme-on-toggle-off)) !important;
+    }
+    .text-background {
+      color: rgb(var(--v-theme-background)) !important;
+    }
+    .border-background {
+      --v-border-color: var(--v-theme-background);
+    }
+    .text-surface {
+      color: rgb(var(--v-theme-surface)) !important;
+    }
+    .border-surface {
+      --v-border-color: var(--v-theme-surface);
+    }
+    .text-surface-bright {
+      color: rgb(var(--v-theme-surface-bright)) !important;
+    }
+    .border-surface-bright {
+      --v-border-color: var(--v-theme-surface-bright);
+    }
+    .text-surface-light {
+      color: rgb(var(--v-theme-surface-light)) !important;
+    }
+    .border-surface-light {
+      --v-border-color: var(--v-theme-surface-light);
+    }
+    .text-surface-variant {
+      color: rgb(var(--v-theme-surface-variant)) !important;
+    }
+    .border-surface-variant {
+      --v-border-color: var(--v-theme-surface-variant);
+    }
+    .on-surface-variant {
+      color: rgb(var(--v-theme-on-surface-variant)) !important;
+    }
+    .text-primary {
+      color: rgb(var(--v-theme-primary)) !important;
+    }
+    .border-primary {
+      --v-border-color: var(--v-theme-primary);
+    }
+    .text-primary-darken-1 {
+      color: rgb(var(--v-theme-primary-darken-1)) !important;
+    }
+    .border-primary-darken-1 {
+      --v-border-color: var(--v-theme-primary-darken-1);
+    }
+    .text-secondary {
+      color: rgb(var(--v-theme-secondary)) !important;
+    }
+    .border-secondary {
+      --v-border-color: var(--v-theme-secondary);
+    }
+    .text-secondary-darken-1 {
+      color: rgb(var(--v-theme-secondary-darken-1)) !important;
+    }
+    .border-secondary-darken-1 {
+      --v-border-color: var(--v-theme-secondary-darken-1);
+    }
+    .text-error {
+      color: rgb(var(--v-theme-error)) !important;
+    }
+    .border-error {
+      --v-border-color: var(--v-theme-error);
+    }
+    .text-info {
+      color: rgb(var(--v-theme-info)) !important;
+    }
+    .border-info {
+      --v-border-color: var(--v-theme-info);
+    }
+    .text-success {
+      color: rgb(var(--v-theme-success)) !important;
+    }
+    .border-success {
+      --v-border-color: var(--v-theme-success);
+    }
+    .text-warning {
+      color: rgb(var(--v-theme-warning)) !important;
+    }
+    .border-warning {
+      --v-border-color: var(--v-theme-warning);
+    }
+    .on-background {
+      color: rgb(var(--v-theme-on-background)) !important;
+    }
+    .on-surface {
+      color: rgb(var(--v-theme-on-surface)) !important;
+    }
+    .on-surface-bright {
+      color: rgb(var(--v-theme-on-surface-bright)) !important;
+    }
+    .on-surface-light {
+      color: rgb(var(--v-theme-on-surface-light)) !important;
+    }
+    .on-primary {
+      color: rgb(var(--v-theme-on-primary)) !important;
+    }
+    .on-primary-darken-1 {
+      color: rgb(var(--v-theme-on-primary-darken-1)) !important;
+    }
+    .on-secondary {
+      color: rgb(var(--v-theme-on-secondary)) !important;
+    }
+    .on-secondary-darken-1 {
+      color: rgb(var(--v-theme-on-secondary-darken-1)) !important;
+    }
+    .on-error {
+      color: rgb(var(--v-theme-on-error)) !important;
+    }
+    .on-info {
+      color: rgb(var(--v-theme-on-info)) !important;
+    }
+    .on-success {
+      color: rgb(var(--v-theme-on-success)) !important;
+    }
+    .on-warning {
+      color: rgb(var(--v-theme-on-warning)) !important;
+    }
+    .text-accent {
+      color: rgb(var(--v-theme-accent)) !important;
+    }
+    .border-accent {
+      --v-border-color: var(--v-theme-accent);
+    }
+    .text-background-overlay {
+      color: rgb(var(--v-theme-background-overlay)) !important;
+    }
+    .border-background-overlay {
+      --v-border-color: var(--v-theme-background-overlay);
+    }
+    .text-black {
+      color: rgb(var(--v-theme-black)) !important;
+    }
+    .border-black {
+      --v-border-color: var(--v-theme-black);
+    }
+    .text-primary-black {
+      color: rgb(var(--v-theme-primary-black)) !important;
+    }
+    .border-primary-black {
+      --v-border-color: var(--v-theme-primary-black);
+    }
+    .text-blue-darker-1 {
+      color: rgb(var(--v-theme-blue-darker-1)) !important;
+    }
+    .border-blue-darker-1 {
+      --v-border-color: var(--v-theme-blue-darker-1);
+    }
+    .text-cobalt {
+      color: rgb(var(--v-theme-cobalt)) !important;
+    }
+    .border-cobalt {
+      --v-border-color: var(--v-theme-cobalt);
+    }
+    .text-cobalt-600 {
+      color: rgb(var(--v-theme-cobalt-600)) !important;
+    }
+    .border-cobalt-600 {
+      --v-border-color: var(--v-theme-cobalt-600);
+    }
+    .text-cobalt-20 {
+      color: rgb(var(--v-theme-cobalt-20)) !important;
+    }
+    .border-cobalt-20 {
+      --v-border-color: var(--v-theme-cobalt-20);
+    }
+    .text-cobalt-light {
+      color: rgb(var(--v-theme-cobalt-light)) !important;
+    }
+    .border-cobalt-light {
+      --v-border-color: var(--v-theme-cobalt-light);
+    }
+    .text-cobalt-lighter-1 {
+      color: rgb(var(--v-theme-cobalt-lighter-1)) !important;
+    }
+    .border-cobalt-lighter-1 {
+      --v-border-color: var(--v-theme-cobalt-lighter-1);
+    }
+    .text-cobalt-tint-100 {
+      color: rgb(var(--v-theme-cobalt-tint-100)) !important;
+    }
+    .border-cobalt-tint-100 {
+      --v-border-color: var(--v-theme-cobalt-tint-100);
+    }
+    .text-cobalt-tint-150 {
+      color: rgb(var(--v-theme-cobalt-tint-150)) !important;
+    }
+    .border-cobalt-tint-150 {
+      --v-border-color: var(--v-theme-cobalt-tint-150);
+    }
+    .text-cobalt-tint-200 {
+      color: rgb(var(--v-theme-cobalt-tint-200)) !important;
+    }
+    .border-cobalt-tint-200 {
+      --v-border-color: var(--v-theme-cobalt-tint-200);
+    }
+    .text-cobalt-tint-50 {
+      color: rgb(var(--v-theme-cobalt-tint-50)) !important;
+    }
+    .border-cobalt-tint-50 {
+      --v-border-color: var(--v-theme-cobalt-tint-50);
+    }
+    .text-coral {
+      color: rgb(var(--v-theme-coral)) !important;
+    }
+    .border-coral {
+      --v-border-color: var(--v-theme-coral);
+    }
+    .text-divider {
+      color: rgb(var(--v-theme-divider)) !important;
+    }
+    .border-divider {
+      --v-border-color: var(--v-theme-divider);
+    }
+    .text-golf {
+      color: rgb(var(--v-theme-golf)) !important;
+    }
+    .border-golf {
+      --v-border-color: var(--v-theme-golf);
+    }
+    .text-lemon {
+      color: rgb(var(--v-theme-lemon)) !important;
+    }
+    .border-lemon {
+      --v-border-color: var(--v-theme-lemon);
+    }
+    .text-muted {
+      color: rgb(var(--v-theme-muted)) !important;
+    }
+    .border-muted {
+      --v-border-color: var(--v-theme-muted);
+    }
+    .text-navy {
+      color: rgb(var(--v-theme-navy)) !important;
+    }
+    .border-navy {
+      --v-border-color: var(--v-theme-navy);
+    }
+    .text-neon {
+      color: rgb(var(--v-theme-neon)) !important;
+    }
+    .border-neon {
+      --v-border-color: var(--v-theme-neon);
+    }
+    .text-purple {
+      color: rgb(var(--v-theme-purple)) !important;
+    }
+    .border-purple {
+      --v-border-color: var(--v-theme-purple);
+    }
+    .text-primary-sand {
+      color: rgb(var(--v-theme-primary-sand)) !important;
+    }
+    .border-primary-sand {
+      --v-border-color: var(--v-theme-primary-sand);
+    }
+    .text-text-secondary {
+      color: rgb(var(--v-theme-text-secondary)) !important;
+    }
+    .border-text-secondary {
+      --v-border-color: var(--v-theme-text-secondary);
+    }
+    .text-red {
+      color: rgb(var(--v-theme-red)) !important;
+    }
+    .border-red {
+      --v-border-color: var(--v-theme-red);
+    }
+    .text-sand {
+      color: rgb(var(--v-theme-sand)) !important;
+    }
+    .border-sand {
+      --v-border-color: var(--v-theme-sand);
+    }
+    .text-soft-black {
+      color: rgb(var(--v-theme-soft-black)) !important;
+    }
+    .border-soft-black {
+      --v-border-color: var(--v-theme-soft-black);
+    }
+    .text-soft-black-tint-400 {
+      color: rgb(var(--v-theme-soft-black-tint-400)) !important;
+    }
+    .border-soft-black-tint-400 {
+      --v-border-color: var(--v-theme-soft-black-tint-400);
+    }
+    .text-soft-black-tint-500 {
+      color: rgb(var(--v-theme-soft-black-tint-500)) !important;
+    }
+    .border-soft-black-tint-500 {
+      --v-border-color: var(--v-theme-soft-black-tint-500);
+    }
+    .text-soft-black-tint-600 {
+      color: rgb(var(--v-theme-soft-black-tint-600)) !important;
+    }
+    .border-soft-black-tint-600 {
+      --v-border-color: var(--v-theme-soft-black-tint-600);
+    }
+    .text-soft-black-tint-700 {
+      color: rgb(var(--v-theme-soft-black-tint-700)) !important;
+    }
+    .border-soft-black-tint-700 {
+      --v-border-color: var(--v-theme-soft-black-tint-700);
+    }
+    .text-soft-black-tint-800 {
+      color: rgb(var(--v-theme-soft-black-tint-800)) !important;
+    }
+    .border-soft-black-tint-800 {
+      --v-border-color: var(--v-theme-soft-black-tint-800);
+    }
+    .text-tiger {
+      color: rgb(var(--v-theme-tiger)) !important;
+    }
+    .border-tiger {
+      --v-border-color: var(--v-theme-tiger);
+    }
+    .text-toggle-unselected {
+      color: rgb(var(--v-theme-toggle-unselected)) !important;
+    }
+    .border-toggle-unselected {
+      --v-border-color: var(--v-theme-toggle-unselected);
+    }
+    .text-turf {
+      color: rgb(var(--v-theme-turf)) !important;
+    }
+    .border-turf {
+      --v-border-color: var(--v-theme-turf);
+    }
+    .text-video-placeholder {
+      color: rgb(var(--v-theme-video-placeholder)) !important;
+    }
+    .border-video-placeholder {
+      --v-border-color: var(--v-theme-video-placeholder);
+    }
+    .text-video-track {
+      color: rgb(var(--v-theme-video-track)) !important;
+    }
+    .border-video-track {
+      --v-border-color: var(--v-theme-video-track);
+    }
+    .text-white {
+      color: rgb(var(--v-theme-white)) !important;
+    }
+    .border-white {
+      --v-border-color: var(--v-theme-white);
+    }
+    .text-toggle-on {
+      color: rgb(var(--v-theme-toggle-on)) !important;
+    }
+    .border-toggle-on {
+      --v-border-color: var(--v-theme-toggle-on);
+    }
+    .text-toggle-off {
+      color: rgb(var(--v-theme-toggle-off)) !important;
+    }
+    .border-toggle-off {
+      --v-border-color: var(--v-theme-toggle-off);
+    }
+    .on-accent {
+      color: rgb(var(--v-theme-on-accent)) !important;
+    }
+    .on-background-overlay {
+      color: rgb(var(--v-theme-on-background-overlay)) !important;
+    }
+    .on-black {
+      color: rgb(var(--v-theme-on-black)) !important;
+    }
+    .on-primary-black {
+      color: rgb(var(--v-theme-on-primary-black)) !important;
+    }
+    .on-blue-darker-1 {
+      color: rgb(var(--v-theme-on-blue-darker-1)) !important;
+    }
+    .on-cobalt {
+      color: rgb(var(--v-theme-on-cobalt)) !important;
+    }
+    .on-cobalt-600 {
+      color: rgb(var(--v-theme-on-cobalt-600)) !important;
+    }
+    .on-cobalt-20 {
+      color: rgb(var(--v-theme-on-cobalt-20)) !important;
+    }
+    .on-cobalt-light {
+      color: rgb(var(--v-theme-on-cobalt-light)) !important;
+    }
+    .on-cobalt-lighter-1 {
+      color: rgb(var(--v-theme-on-cobalt-lighter-1)) !important;
+    }
+    .on-cobalt-tint-100 {
+      color: rgb(var(--v-theme-on-cobalt-tint-100)) !important;
+    }
+    .on-cobalt-tint-150 {
+      color: rgb(var(--v-theme-on-cobalt-tint-150)) !important;
+    }
+    .on-cobalt-tint-200 {
+      color: rgb(var(--v-theme-on-cobalt-tint-200)) !important;
+    }
+    .on-cobalt-tint-50 {
+      color: rgb(var(--v-theme-on-cobalt-tint-50)) !important;
+    }
+    .on-coral {
+      color: rgb(var(--v-theme-on-coral)) !important;
+    }
+    .on-divider {
+      color: rgb(var(--v-theme-on-divider)) !important;
+    }
+    .on-golf {
+      color: rgb(var(--v-theme-on-golf)) !important;
+    }
+    .on-lemon {
+      color: rgb(var(--v-theme-on-lemon)) !important;
+    }
+    .on-muted {
+      color: rgb(var(--v-theme-on-muted)) !important;
+    }
+    .on-navy {
+      color: rgb(var(--v-theme-on-navy)) !important;
+    }
+    .on-neon {
+      color: rgb(var(--v-theme-on-neon)) !important;
+    }
+    .on-purple {
+      color: rgb(var(--v-theme-on-purple)) !important;
+    }
+    .on-primary-sand {
+      color: rgb(var(--v-theme-on-primary-sand)) !important;
+    }
+    .on-text-secondary {
+      color: rgb(var(--v-theme-on-text-secondary)) !important;
+    }
+    .on-red {
+      color: rgb(var(--v-theme-on-red)) !important;
+    }
+    .on-sand {
+      color: rgb(var(--v-theme-on-sand)) !important;
+    }
+    .on-soft-black {
+      color: rgb(var(--v-theme-on-soft-black)) !important;
+    }
+    .on-soft-black-tint-400 {
+      color: rgb(var(--v-theme-on-soft-black-tint-400)) !important;
+    }
+    .on-soft-black-tint-500 {
+      color: rgb(var(--v-theme-on-soft-black-tint-500)) !important;
+    }
+    .on-soft-black-tint-600 {
+      color: rgb(var(--v-theme-on-soft-black-tint-600)) !important;
+    }
+    .on-soft-black-tint-700 {
+      color: rgb(var(--v-theme-on-soft-black-tint-700)) !important;
+    }
+    .on-soft-black-tint-800 {
+      color: rgb(var(--v-theme-on-soft-black-tint-800)) !important;
+    }
+    .on-tiger {
+      color: rgb(var(--v-theme-on-tiger)) !important;
+    }
+    .on-toggle-unselected {
+      color: rgb(var(--v-theme-on-toggle-unselected)) !important;
+    }
+    .on-turf {
+      color: rgb(var(--v-theme-on-turf)) !important;
+    }
+    .on-video-placeholder {
+      color: rgb(var(--v-theme-on-video-placeholder)) !important;
+    }
+    .on-video-track {
+      color: rgb(var(--v-theme-on-video-track)) !important;
+    }
+    .on-white {
+      color: rgb(var(--v-theme-on-white)) !important;
+    }
+    .on-toggle-on {
+      color: rgb(var(--v-theme-on-toggle-on)) !important;
+    }
+    .on-toggle-off {
+      color: rgb(var(--v-theme-on-toggle-off)) !important;
+    }
+</style><script id="auth-waf-sdk" async="" src="https://662268862231.edge.sdk.awswaf.com/662268862231/8086d9ba51e2/challenge.js"></script></head>
+  <body>
+    <div id="app" data-v-app=""><div data-v-14a0412a="" data-v-f19a779b="" class="auth-page"><header data-v-ecf2e27b="" data-v-14a0412a="" class="mobile-header"><div data-v-ecf2e27b="" class="mobile-header__top"><div data-v-ecf2e27b="" class="mobile-header__leading"><div data-v-ecf2e27b="" class="mobile-header__logo"><img data-v-ecf2e27b="" src="/releases/819d712e918d2f261d720289aa2c0b81a0098021/assets/sso-shield-Dhvfu8fb.svg" alt=""></div><div data-v-ecf2e27b="" class="mobile-header__venue"><span data-v-ecf2e27b="" class="mobile-header__brand">TOPGOLF</span><!----></div></div></div></header><p data-v-f19a779b="" class="auth-sr-only" role="status" aria-live="polite" aria-atomic="true"></p><!----><main data-v-14a0412a="" class="auth-page__main" aria-busy="false"><!----><div data-v-f19a779b="" class="auth-stack"><div data-v-f19a779b="" class="status-region" tabindex="-1"><div data-v-0a987da8="" data-v-f19a779b="" class="title-block" data-testid="journey-status"><h1 data-v-0a987da8="" class="page-title">We sent you a code</h1><p data-v-0a987da8="" class="description">Enter the code sent to *********9882.</p></div></div><!----><!----><form data-v-f19a779b="" class="auth-section"><div data-v-f19a779b="" class="code-control"><label data-v-f19a779b="" class="code-label" for="journey-otp">Verification code</label><div data-v-a2b4e160="" data-v-f19a779b="" class="otp-input"><div data-v-a2b4e160="" class="otp-input__control"><input data-v-a2b4e160="" id="journey-otp" class="auth-input otp-input__field" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" autocapitalize="off" enterkeyhint="done" spellcheck="false" aria-label="Verification code" aria-invalid="false" value=""></div><!----></div></div><div data-v-f19a779b="" class="code-resend-row"><button data-v-f19a779b="" type="button" class="auth-link code-resend" disabled="">Resend code</button><p data-v-f19a779b="" class="auth-hint">You can request another code in 13 seconds.</p></div><button data-v-fab2e662="" data-v-f19a779b="" type="submit" class="auth-button action-btn" disabled=""><span data-v-fab2e662="" class="action-btn__label">Verify</span></button><!----><!----><p data-v-f19a779b="" class="auth-hint code-expiry">This code expires at 6:33:53 PM.</p></form><!----><!----><!----><!----></div></main></div></div>
+
+
+<!----></body></html>

@@ -1,0 +1,1240 @@
+<html lang="en"><head>
+    <meta charset="UTF-8">
+    <!-- Native sign-in POSTs need a same-origin Origin header for CSRF validation. -->
+    <meta name="referrer" content="strict-origin">
+    <link rel="icon" type="image/svg+xml" href="/releases/819d712e918d2f261d720289aa2c0b81a0098021/favicon.svg">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <style>
+      body { margin: 0; color: #0d1117; font-family: Roboto, Arial, sans-serif; }
+      .startup-shell { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; background: linear-gradient(to bottom, #fff, #ebf2ff); }
+      .startup-brand { background: #050786; color: white; }
+      .startup-brand-inner { box-sizing: border-box; display: flex; align-items: center; gap: 8px; max-width: 1120px; margin-inline: auto; min-height: calc(100px + env(safe-area-inset-top, 0px)); padding: calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) 16px calc(16px + env(safe-area-inset-left, 0px)); font: 500 .9375rem/1.333 Topgolf, sans-serif; }
+      .startup-loading { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: 32px 16px calc(32px + env(safe-area-inset-bottom, 0px)); text-align: center; }
+      .startup-loading-inner { margin-top: max(0px, calc(min(18.6vh, 157px) - 32px)); }
+      .startup-loading h1 { margin: 0; font: 900 1.25rem/1.6 ShieldSansBlack, sans-serif; overflow-wrap: anywhere; }
+      .startup-loading img { display: block; margin-inline: auto; }
+      @media (min-width: 600px) { .startup-brand-inner { padding-inline: calc(32px + env(safe-area-inset-left, 0px)) calc(32px + env(safe-area-inset-right, 0px)); } }
+      @media (max-height: 500px) { .startup-loading-inner { margin-top: 0; } }
+    </style>
+    <title>Topgolf sign-in</title>
+    <script type="module" crossorigin="" src="/releases/819d712e918d2f261d720289aa2c0b81a0098021/assets/index-wGPiJGX_.js"></script>
+    <link rel="stylesheet" crossorigin="" href="/releases/819d712e918d2f261d720289aa2c0b81a0098021/assets/index-DMXde3Nc.css">
+  <style id="vuetify-theme-stylesheet" type="text/css">:root {
+      --v-theme-background: 255,255,255;
+      --v-theme-background-overlay-multiplier: 1;
+      --v-theme-surface: 5,8,118;
+      --v-theme-surface-overlay-multiplier: 2;
+      --v-theme-surface-bright: 255,255,255;
+      --v-theme-surface-bright-overlay-multiplier: 1;
+      --v-theme-surface-light: 238,238,238;
+      --v-theme-surface-light-overlay-multiplier: 1;
+      --v-theme-surface-variant: 66,66,66;
+      --v-theme-surface-variant-overlay-multiplier: 2;
+      --v-theme-on-surface-variant: 238,238,238;
+      --v-theme-primary: 0,255,255;
+      --v-theme-primary-overlay-multiplier: 1;
+      --v-theme-primary-darken-1: 31,85,146;
+      --v-theme-primary-darken-1-overlay-multiplier: 2;
+      --v-theme-secondary: 10,44,118;
+      --v-theme-secondary-overlay-multiplier: 2;
+      --v-theme-secondary-darken-1: 1,135,134;
+      --v-theme-secondary-darken-1-overlay-multiplier: 1;
+      --v-theme-error: 176,0,32;
+      --v-theme-error-overlay-multiplier: 2;
+      --v-theme-info: 35,240,229;
+      --v-theme-info-overlay-multiplier: 1;
+      --v-theme-success: 76,175,80;
+      --v-theme-success-overlay-multiplier: 1;
+      --v-theme-warning: 255,255,0;
+      --v-theme-warning-overlay-multiplier: 1;
+      --v-theme-accent: 255,255,0;
+      --v-theme-accent-overlay-multiplier: 1;
+      --v-theme-background-overlay: 13,17,23;
+      --v-theme-background-overlay-overlay-multiplier: 2;
+      --v-theme-black: 0,0,0;
+      --v-theme-black-overlay-multiplier: 2;
+      --v-theme-primary-black: 21,34,46;
+      --v-theme-primary-black-overlay-multiplier: 2;
+      --v-theme-blue-darker-1: 10,44,118;
+      --v-theme-blue-darker-1-overlay-multiplier: 2;
+      --v-theme-cobalt: 0,4,255;
+      --v-theme-cobalt-overlay-multiplier: 2;
+      --v-theme-cobalt-600: 6,12,205;
+      --v-theme-cobalt-600-overlay-multiplier: 2;
+      --v-theme-cobalt-20: 245,249,255;
+      --v-theme-cobalt-20-overlay-multiplier: 1;
+      --v-theme-cobalt-light: 133,170,255;
+      --v-theme-cobalt-light-overlay-multiplier: 1;
+      --v-theme-cobalt-lighter-1: 179,205,255;
+      --v-theme-cobalt-lighter-1-overlay-multiplier: 1;
+      --v-theme-cobalt-tint-100: 213,229,255;
+      --v-theme-cobalt-tint-100-overlay-multiplier: 1;
+      --v-theme-cobalt-tint-150: 205,222,255;
+      --v-theme-cobalt-tint-150-overlay-multiplier: 1;
+      --v-theme-cobalt-tint-200: 179,205,255;
+      --v-theme-cobalt-tint-200-overlay-multiplier: 1;
+      --v-theme-cobalt-tint-50: 232,241,255;
+      --v-theme-cobalt-tint-50-overlay-multiplier: 1;
+      --v-theme-coral: 255,75,98;
+      --v-theme-coral-overlay-multiplier: 1;
+      --v-theme-divider: 58,63,68;
+      --v-theme-divider-overlay-multiplier: 2;
+      --v-theme-golf: 0,110,45;
+      --v-theme-golf-overlay-multiplier: 2;
+      --v-theme-lemon: 255,255,0;
+      --v-theme-lemon-overlay-multiplier: 1;
+      --v-theme-muted: 154,165,177;
+      --v-theme-muted-overlay-multiplier: 1;
+      --v-theme-navy: 5,8,118;
+      --v-theme-navy-overlay-multiplier: 2;
+      --v-theme-neon: 0,255,255;
+      --v-theme-neon-overlay-multiplier: 1;
+      --v-theme-on-background: 232,234,237;
+      --v-theme-on-surface: 255,255,255;
+      --v-theme-purple: 142,0,192;
+      --v-theme-purple-overlay-multiplier: 2;
+      --v-theme-primary-sand: 244,242,239;
+      --v-theme-primary-sand-overlay-multiplier: 1;
+      --v-theme-text-secondary: 207,216,220;
+      --v-theme-text-secondary-overlay-multiplier: 1;
+      --v-theme-red: 255,75,98;
+      --v-theme-red-overlay-multiplier: 1;
+      --v-theme-sand: 193,188,181;
+      --v-theme-sand-overlay-multiplier: 1;
+      --v-theme-soft-black: 13,17,23;
+      --v-theme-soft-black-overlay-multiplier: 2;
+      --v-theme-soft-black-tint-400: 191,195,198;
+      --v-theme-soft-black-tint-400-overlay-multiplier: 1;
+      --v-theme-soft-black-tint-500: 154,154,154;
+      --v-theme-soft-black-tint-500-overlay-multiplier: 1;
+      --v-theme-soft-black-tint-600: 111,115,118;
+      --v-theme-soft-black-tint-600-overlay-multiplier: 2;
+      --v-theme-soft-black-tint-700: 95,106,114;
+      --v-theme-soft-black-tint-700-overlay-multiplier: 2;
+      --v-theme-soft-black-tint-800: 13,17,23;
+      --v-theme-soft-black-tint-800-overlay-multiplier: 2;
+      --v-theme-tiger: 255,113,69;
+      --v-theme-tiger-overlay-multiplier: 1;
+      --v-theme-toggle-unselected: 134,136,139;
+      --v-theme-toggle-unselected-overlay-multiplier: 1;
+      --v-theme-turf: 3,255,0;
+      --v-theme-turf-overlay-multiplier: 1;
+      --v-theme-video-placeholder: 217,217,217;
+      --v-theme-video-placeholder-overlay-multiplier: 1;
+      --v-theme-video-track: 82,89,96;
+      --v-theme-video-track-overlay-multiplier: 2;
+      --v-theme-white: 255,255,255;
+      --v-theme-white-overlay-multiplier: 1;
+      --v-theme-toggle-on: 3,255,0;
+      --v-theme-toggle-on-overlay-multiplier: 1;
+      --v-theme-toggle-off: 161,167,171;
+      --v-theme-toggle-off-overlay-multiplier: 1;
+      --v-theme-on-surface-bright: 0,0,0;
+      --v-theme-on-surface-light: 0,0,0;
+      --v-theme-on-primary: 0,0,0;
+      --v-theme-on-primary-darken-1: 255,255,255;
+      --v-theme-on-secondary: 255,255,255;
+      --v-theme-on-secondary-darken-1: 255,255,255;
+      --v-theme-on-error: 255,255,255;
+      --v-theme-on-info: 0,0,0;
+      --v-theme-on-success: 255,255,255;
+      --v-theme-on-warning: 0,0,0;
+      --v-theme-on-accent: 0,0,0;
+      --v-theme-on-background-overlay: 255,255,255;
+      --v-theme-on-black: 255,255,255;
+      --v-theme-on-primary-black: 255,255,255;
+      --v-theme-on-blue-darker-1: 255,255,255;
+      --v-theme-on-cobalt: 255,255,255;
+      --v-theme-on-cobalt-600: 255,255,255;
+      --v-theme-on-cobalt-20: 0,0,0;
+      --v-theme-on-cobalt-light: 0,0,0;
+      --v-theme-on-cobalt-lighter-1: 0,0,0;
+      --v-theme-on-cobalt-tint-100: 0,0,0;
+      --v-theme-on-cobalt-tint-150: 0,0,0;
+      --v-theme-on-cobalt-tint-200: 0,0,0;
+      --v-theme-on-cobalt-tint-50: 0,0,0;
+      --v-theme-on-coral: 255,255,255;
+      --v-theme-on-divider: 255,255,255;
+      --v-theme-on-golf: 255,255,255;
+      --v-theme-on-lemon: 0,0,0;
+      --v-theme-on-muted: 255,255,255;
+      --v-theme-on-navy: 255,255,255;
+      --v-theme-on-neon: 0,0,0;
+      --v-theme-on-purple: 255,255,255;
+      --v-theme-on-primary-sand: 0,0,0;
+      --v-theme-on-text-secondary: 0,0,0;
+      --v-theme-on-red: 255,255,255;
+      --v-theme-on-sand: 0,0,0;
+      --v-theme-on-soft-black: 255,255,255;
+      --v-theme-on-soft-black-tint-400: 0,0,0;
+      --v-theme-on-soft-black-tint-500: 255,255,255;
+      --v-theme-on-soft-black-tint-600: 255,255,255;
+      --v-theme-on-soft-black-tint-700: 255,255,255;
+      --v-theme-on-soft-black-tint-800: 255,255,255;
+      --v-theme-on-tiger: 255,255,255;
+      --v-theme-on-toggle-unselected: 255,255,255;
+      --v-theme-on-turf: 0,0,0;
+      --v-theme-on-video-placeholder: 0,0,0;
+      --v-theme-on-video-track: 255,255,255;
+      --v-theme-on-white: 0,0,0;
+      --v-theme-on-toggle-on: 0,0,0;
+      --v-theme-on-toggle-off: 255,255,255;
+      --v-border-color: 0, 0, 0;
+      --v-border-opacity: 0.12;
+      --v-high-emphasis-opacity: 0.87;
+      --v-medium-emphasis-opacity: 0.6;
+      --v-disabled-opacity: 0.38;
+      --v-idle-opacity: 0.04;
+      --v-hover-opacity: 0.04;
+      --v-focus-opacity: 0.12;
+      --v-selected-opacity: 0.08;
+      --v-activated-opacity: 0.12;
+      --v-pressed-opacity: 0.12;
+      --v-dragged-opacity: 0.08;
+      --v-theme-kbd: 238, 238, 238;
+      --v-theme-on-kbd: 0, 0, 0;
+      --v-theme-code: 245, 245, 245;
+      --v-theme-on-code: 0, 0, 0;
+    }
+    .v-theme--light {
+      color-scheme: normal;
+      --v-theme-background: 255,255,255;
+      --v-theme-background-overlay-multiplier: 1;
+      --v-theme-surface: 255,255,255;
+      --v-theme-surface-overlay-multiplier: 1;
+      --v-theme-surface-bright: 255,255,255;
+      --v-theme-surface-bright-overlay-multiplier: 1;
+      --v-theme-surface-light: 238,238,238;
+      --v-theme-surface-light-overlay-multiplier: 1;
+      --v-theme-surface-variant: 66,66,66;
+      --v-theme-surface-variant-overlay-multiplier: 2;
+      --v-theme-on-surface-variant: 238,238,238;
+      --v-theme-primary: 24,103,192;
+      --v-theme-primary-overlay-multiplier: 2;
+      --v-theme-primary-darken-1: 31,85,146;
+      --v-theme-primary-darken-1-overlay-multiplier: 2;
+      --v-theme-secondary: 72,169,166;
+      --v-theme-secondary-overlay-multiplier: 1;
+      --v-theme-secondary-darken-1: 1,135,134;
+      --v-theme-secondary-darken-1-overlay-multiplier: 1;
+      --v-theme-error: 176,0,32;
+      --v-theme-error-overlay-multiplier: 2;
+      --v-theme-info: 33,150,243;
+      --v-theme-info-overlay-multiplier: 1;
+      --v-theme-success: 76,175,80;
+      --v-theme-success-overlay-multiplier: 1;
+      --v-theme-warning: 251,140,0;
+      --v-theme-warning-overlay-multiplier: 1;
+      --v-theme-on-background: 0,0,0;
+      --v-theme-on-surface: 0,0,0;
+      --v-theme-on-surface-bright: 0,0,0;
+      --v-theme-on-surface-light: 0,0,0;
+      --v-theme-on-primary: 255,255,255;
+      --v-theme-on-primary-darken-1: 255,255,255;
+      --v-theme-on-secondary: 255,255,255;
+      --v-theme-on-secondary-darken-1: 255,255,255;
+      --v-theme-on-error: 255,255,255;
+      --v-theme-on-info: 255,255,255;
+      --v-theme-on-success: 255,255,255;
+      --v-theme-on-warning: 255,255,255;
+      --v-border-color: 0, 0, 0;
+      --v-border-opacity: 0.12;
+      --v-high-emphasis-opacity: 0.87;
+      --v-medium-emphasis-opacity: 0.6;
+      --v-disabled-opacity: 0.38;
+      --v-idle-opacity: 0.04;
+      --v-hover-opacity: 0.04;
+      --v-focus-opacity: 0.12;
+      --v-selected-opacity: 0.08;
+      --v-activated-opacity: 0.12;
+      --v-pressed-opacity: 0.12;
+      --v-dragged-opacity: 0.08;
+      --v-theme-kbd: 238, 238, 238;
+      --v-theme-on-kbd: 0, 0, 0;
+      --v-theme-code: 245, 245, 245;
+      --v-theme-on-code: 0, 0, 0;
+    }
+    .v-theme--dark {
+      color-scheme: dark;
+      --v-theme-background: 18,18,18;
+      --v-theme-background-overlay-multiplier: 1;
+      --v-theme-surface: 33,33,33;
+      --v-theme-surface-overlay-multiplier: 1;
+      --v-theme-surface-bright: 204,191,214;
+      --v-theme-surface-bright-overlay-multiplier: 2;
+      --v-theme-surface-light: 66,66,66;
+      --v-theme-surface-light-overlay-multiplier: 1;
+      --v-theme-surface-variant: 200,200,200;
+      --v-theme-surface-variant-overlay-multiplier: 2;
+      --v-theme-on-surface-variant: 0,0,0;
+      --v-theme-primary: 33,150,243;
+      --v-theme-primary-overlay-multiplier: 2;
+      --v-theme-primary-darken-1: 39,124,193;
+      --v-theme-primary-darken-1-overlay-multiplier: 2;
+      --v-theme-secondary: 84,182,178;
+      --v-theme-secondary-overlay-multiplier: 2;
+      --v-theme-secondary-darken-1: 72,169,166;
+      --v-theme-secondary-darken-1-overlay-multiplier: 2;
+      --v-theme-error: 207,102,121;
+      --v-theme-error-overlay-multiplier: 2;
+      --v-theme-info: 33,150,243;
+      --v-theme-info-overlay-multiplier: 2;
+      --v-theme-success: 76,175,80;
+      --v-theme-success-overlay-multiplier: 2;
+      --v-theme-warning: 251,140,0;
+      --v-theme-warning-overlay-multiplier: 2;
+      --v-theme-on-background: 255,255,255;
+      --v-theme-on-surface: 255,255,255;
+      --v-theme-on-surface-bright: 0,0,0;
+      --v-theme-on-surface-light: 255,255,255;
+      --v-theme-on-primary: 255,255,255;
+      --v-theme-on-primary-darken-1: 255,255,255;
+      --v-theme-on-secondary: 255,255,255;
+      --v-theme-on-secondary-darken-1: 255,255,255;
+      --v-theme-on-error: 255,255,255;
+      --v-theme-on-info: 255,255,255;
+      --v-theme-on-success: 255,255,255;
+      --v-theme-on-warning: 255,255,255;
+      --v-border-color: 255, 255, 255;
+      --v-border-opacity: 0.12;
+      --v-high-emphasis-opacity: 1;
+      --v-medium-emphasis-opacity: 0.7;
+      --v-disabled-opacity: 0.5;
+      --v-idle-opacity: 0.1;
+      --v-hover-opacity: 0.04;
+      --v-focus-opacity: 0.12;
+      --v-selected-opacity: 0.08;
+      --v-activated-opacity: 0.12;
+      --v-pressed-opacity: 0.16;
+      --v-dragged-opacity: 0.08;
+      --v-theme-kbd: 66, 66, 66;
+      --v-theme-on-kbd: 255, 255, 255;
+      --v-theme-code: 52, 52, 52;
+      --v-theme-on-code: 204, 204, 204;
+    }
+    .v-theme--topGolf {
+      color-scheme: normal;
+      --v-theme-background: 255,255,255;
+      --v-theme-background-overlay-multiplier: 1;
+      --v-theme-surface: 5,8,118;
+      --v-theme-surface-overlay-multiplier: 2;
+      --v-theme-surface-bright: 255,255,255;
+      --v-theme-surface-bright-overlay-multiplier: 1;
+      --v-theme-surface-light: 238,238,238;
+      --v-theme-surface-light-overlay-multiplier: 1;
+      --v-theme-surface-variant: 66,66,66;
+      --v-theme-surface-variant-overlay-multiplier: 2;
+      --v-theme-on-surface-variant: 238,238,238;
+      --v-theme-primary: 0,255,255;
+      --v-theme-primary-overlay-multiplier: 1;
+      --v-theme-primary-darken-1: 31,85,146;
+      --v-theme-primary-darken-1-overlay-multiplier: 2;
+      --v-theme-secondary: 10,44,118;
+      --v-theme-secondary-overlay-multiplier: 2;
+      --v-theme-secondary-darken-1: 1,135,134;
+      --v-theme-secondary-darken-1-overlay-multiplier: 1;
+      --v-theme-error: 176,0,32;
+      --v-theme-error-overlay-multiplier: 2;
+      --v-theme-info: 35,240,229;
+      --v-theme-info-overlay-multiplier: 1;
+      --v-theme-success: 76,175,80;
+      --v-theme-success-overlay-multiplier: 1;
+      --v-theme-warning: 255,255,0;
+      --v-theme-warning-overlay-multiplier: 1;
+      --v-theme-accent: 255,255,0;
+      --v-theme-accent-overlay-multiplier: 1;
+      --v-theme-background-overlay: 13,17,23;
+      --v-theme-background-overlay-overlay-multiplier: 2;
+      --v-theme-black: 0,0,0;
+      --v-theme-black-overlay-multiplier: 2;
+      --v-theme-primary-black: 21,34,46;
+      --v-theme-primary-black-overlay-multiplier: 2;
+      --v-theme-blue-darker-1: 10,44,118;
+      --v-theme-blue-darker-1-overlay-multiplier: 2;
+      --v-theme-cobalt: 0,4,255;
+      --v-theme-cobalt-overlay-multiplier: 2;
+      --v-theme-cobalt-600: 6,12,205;
+      --v-theme-cobalt-600-overlay-multiplier: 2;
+      --v-theme-cobalt-20: 245,249,255;
+      --v-theme-cobalt-20-overlay-multiplier: 1;
+      --v-theme-cobalt-light: 133,170,255;
+      --v-theme-cobalt-light-overlay-multiplier: 1;
+      --v-theme-cobalt-lighter-1: 179,205,255;
+      --v-theme-cobalt-lighter-1-overlay-multiplier: 1;
+      --v-theme-cobalt-tint-100: 213,229,255;
+      --v-theme-cobalt-tint-100-overlay-multiplier: 1;
+      --v-theme-cobalt-tint-150: 205,222,255;
+      --v-theme-cobalt-tint-150-overlay-multiplier: 1;
+      --v-theme-cobalt-tint-200: 179,205,255;
+      --v-theme-cobalt-tint-200-overlay-multiplier: 1;
+      --v-theme-cobalt-tint-50: 232,241,255;
+      --v-theme-cobalt-tint-50-overlay-multiplier: 1;
+      --v-theme-coral: 255,75,98;
+      --v-theme-coral-overlay-multiplier: 1;
+      --v-theme-divider: 58,63,68;
+      --v-theme-divider-overlay-multiplier: 2;
+      --v-theme-golf: 0,110,45;
+      --v-theme-golf-overlay-multiplier: 2;
+      --v-theme-lemon: 255,255,0;
+      --v-theme-lemon-overlay-multiplier: 1;
+      --v-theme-muted: 154,165,177;
+      --v-theme-muted-overlay-multiplier: 1;
+      --v-theme-navy: 5,8,118;
+      --v-theme-navy-overlay-multiplier: 2;
+      --v-theme-neon: 0,255,255;
+      --v-theme-neon-overlay-multiplier: 1;
+      --v-theme-on-background: 232,234,237;
+      --v-theme-on-surface: 255,255,255;
+      --v-theme-purple: 142,0,192;
+      --v-theme-purple-overlay-multiplier: 2;
+      --v-theme-primary-sand: 244,242,239;
+      --v-theme-primary-sand-overlay-multiplier: 1;
+      --v-theme-text-secondary: 207,216,220;
+      --v-theme-text-secondary-overlay-multiplier: 1;
+      --v-theme-red: 255,75,98;
+      --v-theme-red-overlay-multiplier: 1;
+      --v-theme-sand: 193,188,181;
+      --v-theme-sand-overlay-multiplier: 1;
+      --v-theme-soft-black: 13,17,23;
+      --v-theme-soft-black-overlay-multiplier: 2;
+      --v-theme-soft-black-tint-400: 191,195,198;
+      --v-theme-soft-black-tint-400-overlay-multiplier: 1;
+      --v-theme-soft-black-tint-500: 154,154,154;
+      --v-theme-soft-black-tint-500-overlay-multiplier: 1;
+      --v-theme-soft-black-tint-600: 111,115,118;
+      --v-theme-soft-black-tint-600-overlay-multiplier: 2;
+      --v-theme-soft-black-tint-700: 95,106,114;
+      --v-theme-soft-black-tint-700-overlay-multiplier: 2;
+      --v-theme-soft-black-tint-800: 13,17,23;
+      --v-theme-soft-black-tint-800-overlay-multiplier: 2;
+      --v-theme-tiger: 255,113,69;
+      --v-theme-tiger-overlay-multiplier: 1;
+      --v-theme-toggle-unselected: 134,136,139;
+      --v-theme-toggle-unselected-overlay-multiplier: 1;
+      --v-theme-turf: 3,255,0;
+      --v-theme-turf-overlay-multiplier: 1;
+      --v-theme-video-placeholder: 217,217,217;
+      --v-theme-video-placeholder-overlay-multiplier: 1;
+      --v-theme-video-track: 82,89,96;
+      --v-theme-video-track-overlay-multiplier: 2;
+      --v-theme-white: 255,255,255;
+      --v-theme-white-overlay-multiplier: 1;
+      --v-theme-toggle-on: 3,255,0;
+      --v-theme-toggle-on-overlay-multiplier: 1;
+      --v-theme-toggle-off: 161,167,171;
+      --v-theme-toggle-off-overlay-multiplier: 1;
+      --v-theme-on-surface-bright: 0,0,0;
+      --v-theme-on-surface-light: 0,0,0;
+      --v-theme-on-primary: 0,0,0;
+      --v-theme-on-primary-darken-1: 255,255,255;
+      --v-theme-on-secondary: 255,255,255;
+      --v-theme-on-secondary-darken-1: 255,255,255;
+      --v-theme-on-error: 255,255,255;
+      --v-theme-on-info: 0,0,0;
+      --v-theme-on-success: 255,255,255;
+      --v-theme-on-warning: 0,0,0;
+      --v-theme-on-accent: 0,0,0;
+      --v-theme-on-background-overlay: 255,255,255;
+      --v-theme-on-black: 255,255,255;
+      --v-theme-on-primary-black: 255,255,255;
+      --v-theme-on-blue-darker-1: 255,255,255;
+      --v-theme-on-cobalt: 255,255,255;
+      --v-theme-on-cobalt-600: 255,255,255;
+      --v-theme-on-cobalt-20: 0,0,0;
+      --v-theme-on-cobalt-light: 0,0,0;
+      --v-theme-on-cobalt-lighter-1: 0,0,0;
+      --v-theme-on-cobalt-tint-100: 0,0,0;
+      --v-theme-on-cobalt-tint-150: 0,0,0;
+      --v-theme-on-cobalt-tint-200: 0,0,0;
+      --v-theme-on-cobalt-tint-50: 0,0,0;
+      --v-theme-on-coral: 255,255,255;
+      --v-theme-on-divider: 255,255,255;
+      --v-theme-on-golf: 255,255,255;
+      --v-theme-on-lemon: 0,0,0;
+      --v-theme-on-muted: 255,255,255;
+      --v-theme-on-navy: 255,255,255;
+      --v-theme-on-neon: 0,0,0;
+      --v-theme-on-purple: 255,255,255;
+      --v-theme-on-primary-sand: 0,0,0;
+      --v-theme-on-text-secondary: 0,0,0;
+      --v-theme-on-red: 255,255,255;
+      --v-theme-on-sand: 0,0,0;
+      --v-theme-on-soft-black: 255,255,255;
+      --v-theme-on-soft-black-tint-400: 0,0,0;
+      --v-theme-on-soft-black-tint-500: 255,255,255;
+      --v-theme-on-soft-black-tint-600: 255,255,255;
+      --v-theme-on-soft-black-tint-700: 255,255,255;
+      --v-theme-on-soft-black-tint-800: 255,255,255;
+      --v-theme-on-tiger: 255,255,255;
+      --v-theme-on-toggle-unselected: 255,255,255;
+      --v-theme-on-turf: 0,0,0;
+      --v-theme-on-video-placeholder: 0,0,0;
+      --v-theme-on-video-track: 255,255,255;
+      --v-theme-on-white: 0,0,0;
+      --v-theme-on-toggle-on: 0,0,0;
+      --v-theme-on-toggle-off: 255,255,255;
+      --v-border-color: 0, 0, 0;
+      --v-border-opacity: 0.12;
+      --v-high-emphasis-opacity: 0.87;
+      --v-medium-emphasis-opacity: 0.6;
+      --v-disabled-opacity: 0.38;
+      --v-idle-opacity: 0.04;
+      --v-hover-opacity: 0.04;
+      --v-focus-opacity: 0.12;
+      --v-selected-opacity: 0.08;
+      --v-activated-opacity: 0.12;
+      --v-pressed-opacity: 0.12;
+      --v-dragged-opacity: 0.08;
+      --v-theme-kbd: 238, 238, 238;
+      --v-theme-on-kbd: 0, 0, 0;
+      --v-theme-code: 245, 245, 245;
+      --v-theme-on-code: 0, 0, 0;
+    }
+    .bg-background {
+      --v-theme-overlay-multiplier: var(--v-theme-background-overlay-multiplier);
+      background-color: rgb(var(--v-theme-background)) !important;
+      color: rgb(var(--v-theme-on-background)) !important;
+    }
+    .bg-surface {
+      --v-theme-overlay-multiplier: var(--v-theme-surface-overlay-multiplier);
+      background-color: rgb(var(--v-theme-surface)) !important;
+      color: rgb(var(--v-theme-on-surface)) !important;
+    }
+    .bg-surface-bright {
+      --v-theme-overlay-multiplier: var(--v-theme-surface-bright-overlay-multiplier);
+      background-color: rgb(var(--v-theme-surface-bright)) !important;
+      color: rgb(var(--v-theme-on-surface-bright)) !important;
+    }
+    .bg-surface-light {
+      --v-theme-overlay-multiplier: var(--v-theme-surface-light-overlay-multiplier);
+      background-color: rgb(var(--v-theme-surface-light)) !important;
+      color: rgb(var(--v-theme-on-surface-light)) !important;
+    }
+    .bg-surface-variant {
+      --v-theme-overlay-multiplier: var(--v-theme-surface-variant-overlay-multiplier);
+      background-color: rgb(var(--v-theme-surface-variant)) !important;
+      color: rgb(var(--v-theme-on-surface-variant)) !important;
+    }
+    .bg-primary {
+      --v-theme-overlay-multiplier: var(--v-theme-primary-overlay-multiplier);
+      background-color: rgb(var(--v-theme-primary)) !important;
+      color: rgb(var(--v-theme-on-primary)) !important;
+    }
+    .bg-primary-darken-1 {
+      --v-theme-overlay-multiplier: var(--v-theme-primary-darken-1-overlay-multiplier);
+      background-color: rgb(var(--v-theme-primary-darken-1)) !important;
+      color: rgb(var(--v-theme-on-primary-darken-1)) !important;
+    }
+    .bg-secondary {
+      --v-theme-overlay-multiplier: var(--v-theme-secondary-overlay-multiplier);
+      background-color: rgb(var(--v-theme-secondary)) !important;
+      color: rgb(var(--v-theme-on-secondary)) !important;
+    }
+    .bg-secondary-darken-1 {
+      --v-theme-overlay-multiplier: var(--v-theme-secondary-darken-1-overlay-multiplier);
+      background-color: rgb(var(--v-theme-secondary-darken-1)) !important;
+      color: rgb(var(--v-theme-on-secondary-darken-1)) !important;
+    }
+    .bg-error {
+      --v-theme-overlay-multiplier: var(--v-theme-error-overlay-multiplier);
+      background-color: rgb(var(--v-theme-error)) !important;
+      color: rgb(var(--v-theme-on-error)) !important;
+    }
+    .bg-info {
+      --v-theme-overlay-multiplier: var(--v-theme-info-overlay-multiplier);
+      background-color: rgb(var(--v-theme-info)) !important;
+      color: rgb(var(--v-theme-on-info)) !important;
+    }
+    .bg-success {
+      --v-theme-overlay-multiplier: var(--v-theme-success-overlay-multiplier);
+      background-color: rgb(var(--v-theme-success)) !important;
+      color: rgb(var(--v-theme-on-success)) !important;
+    }
+    .bg-warning {
+      --v-theme-overlay-multiplier: var(--v-theme-warning-overlay-multiplier);
+      background-color: rgb(var(--v-theme-warning)) !important;
+      color: rgb(var(--v-theme-on-warning)) !important;
+    }
+    .bg-accent {
+      --v-theme-overlay-multiplier: var(--v-theme-accent-overlay-multiplier);
+      background-color: rgb(var(--v-theme-accent)) !important;
+      color: rgb(var(--v-theme-on-accent)) !important;
+    }
+    .bg-background-overlay {
+      --v-theme-overlay-multiplier: var(--v-theme-background-overlay-overlay-multiplier);
+      background-color: rgb(var(--v-theme-background-overlay)) !important;
+      color: rgb(var(--v-theme-on-background-overlay)) !important;
+    }
+    .bg-black {
+      --v-theme-overlay-multiplier: var(--v-theme-black-overlay-multiplier);
+      background-color: rgb(var(--v-theme-black)) !important;
+      color: rgb(var(--v-theme-on-black)) !important;
+    }
+    .bg-primary-black {
+      --v-theme-overlay-multiplier: var(--v-theme-primary-black-overlay-multiplier);
+      background-color: rgb(var(--v-theme-primary-black)) !important;
+      color: rgb(var(--v-theme-on-primary-black)) !important;
+    }
+    .bg-blue-darker-1 {
+      --v-theme-overlay-multiplier: var(--v-theme-blue-darker-1-overlay-multiplier);
+      background-color: rgb(var(--v-theme-blue-darker-1)) !important;
+      color: rgb(var(--v-theme-on-blue-darker-1)) !important;
+    }
+    .bg-cobalt {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt)) !important;
+      color: rgb(var(--v-theme-on-cobalt)) !important;
+    }
+    .bg-cobalt-600 {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-600-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt-600)) !important;
+      color: rgb(var(--v-theme-on-cobalt-600)) !important;
+    }
+    .bg-cobalt-20 {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-20-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt-20)) !important;
+      color: rgb(var(--v-theme-on-cobalt-20)) !important;
+    }
+    .bg-cobalt-light {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-light-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt-light)) !important;
+      color: rgb(var(--v-theme-on-cobalt-light)) !important;
+    }
+    .bg-cobalt-lighter-1 {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-lighter-1-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt-lighter-1)) !important;
+      color: rgb(var(--v-theme-on-cobalt-lighter-1)) !important;
+    }
+    .bg-cobalt-tint-100 {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-tint-100-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt-tint-100)) !important;
+      color: rgb(var(--v-theme-on-cobalt-tint-100)) !important;
+    }
+    .bg-cobalt-tint-150 {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-tint-150-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt-tint-150)) !important;
+      color: rgb(var(--v-theme-on-cobalt-tint-150)) !important;
+    }
+    .bg-cobalt-tint-200 {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-tint-200-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt-tint-200)) !important;
+      color: rgb(var(--v-theme-on-cobalt-tint-200)) !important;
+    }
+    .bg-cobalt-tint-50 {
+      --v-theme-overlay-multiplier: var(--v-theme-cobalt-tint-50-overlay-multiplier);
+      background-color: rgb(var(--v-theme-cobalt-tint-50)) !important;
+      color: rgb(var(--v-theme-on-cobalt-tint-50)) !important;
+    }
+    .bg-coral {
+      --v-theme-overlay-multiplier: var(--v-theme-coral-overlay-multiplier);
+      background-color: rgb(var(--v-theme-coral)) !important;
+      color: rgb(var(--v-theme-on-coral)) !important;
+    }
+    .bg-divider {
+      --v-theme-overlay-multiplier: var(--v-theme-divider-overlay-multiplier);
+      background-color: rgb(var(--v-theme-divider)) !important;
+      color: rgb(var(--v-theme-on-divider)) !important;
+    }
+    .bg-golf {
+      --v-theme-overlay-multiplier: var(--v-theme-golf-overlay-multiplier);
+      background-color: rgb(var(--v-theme-golf)) !important;
+      color: rgb(var(--v-theme-on-golf)) !important;
+    }
+    .bg-lemon {
+      --v-theme-overlay-multiplier: var(--v-theme-lemon-overlay-multiplier);
+      background-color: rgb(var(--v-theme-lemon)) !important;
+      color: rgb(var(--v-theme-on-lemon)) !important;
+    }
+    .bg-muted {
+      --v-theme-overlay-multiplier: var(--v-theme-muted-overlay-multiplier);
+      background-color: rgb(var(--v-theme-muted)) !important;
+      color: rgb(var(--v-theme-on-muted)) !important;
+    }
+    .bg-navy {
+      --v-theme-overlay-multiplier: var(--v-theme-navy-overlay-multiplier);
+      background-color: rgb(var(--v-theme-navy)) !important;
+      color: rgb(var(--v-theme-on-navy)) !important;
+    }
+    .bg-neon {
+      --v-theme-overlay-multiplier: var(--v-theme-neon-overlay-multiplier);
+      background-color: rgb(var(--v-theme-neon)) !important;
+      color: rgb(var(--v-theme-on-neon)) !important;
+    }
+    .bg-purple {
+      --v-theme-overlay-multiplier: var(--v-theme-purple-overlay-multiplier);
+      background-color: rgb(var(--v-theme-purple)) !important;
+      color: rgb(var(--v-theme-on-purple)) !important;
+    }
+    .bg-primary-sand {
+      --v-theme-overlay-multiplier: var(--v-theme-primary-sand-overlay-multiplier);
+      background-color: rgb(var(--v-theme-primary-sand)) !important;
+      color: rgb(var(--v-theme-on-primary-sand)) !important;
+    }
+    .bg-text-secondary {
+      --v-theme-overlay-multiplier: var(--v-theme-text-secondary-overlay-multiplier);
+      background-color: rgb(var(--v-theme-text-secondary)) !important;
+      color: rgb(var(--v-theme-on-text-secondary)) !important;
+    }
+    .bg-red {
+      --v-theme-overlay-multiplier: var(--v-theme-red-overlay-multiplier);
+      background-color: rgb(var(--v-theme-red)) !important;
+      color: rgb(var(--v-theme-on-red)) !important;
+    }
+    .bg-sand {
+      --v-theme-overlay-multiplier: var(--v-theme-sand-overlay-multiplier);
+      background-color: rgb(var(--v-theme-sand)) !important;
+      color: rgb(var(--v-theme-on-sand)) !important;
+    }
+    .bg-soft-black {
+      --v-theme-overlay-multiplier: var(--v-theme-soft-black-overlay-multiplier);
+      background-color: rgb(var(--v-theme-soft-black)) !important;
+      color: rgb(var(--v-theme-on-soft-black)) !important;
+    }
+    .bg-soft-black-tint-400 {
+      --v-theme-overlay-multiplier: var(--v-theme-soft-black-tint-400-overlay-multiplier);
+      background-color: rgb(var(--v-theme-soft-black-tint-400)) !important;
+      color: rgb(var(--v-theme-on-soft-black-tint-400)) !important;
+    }
+    .bg-soft-black-tint-500 {
+      --v-theme-overlay-multiplier: var(--v-theme-soft-black-tint-500-overlay-multiplier);
+      background-color: rgb(var(--v-theme-soft-black-tint-500)) !important;
+      color: rgb(var(--v-theme-on-soft-black-tint-500)) !important;
+    }
+    .bg-soft-black-tint-600 {
+      --v-theme-overlay-multiplier: var(--v-theme-soft-black-tint-600-overlay-multiplier);
+      background-color: rgb(var(--v-theme-soft-black-tint-600)) !important;
+      color: rgb(var(--v-theme-on-soft-black-tint-600)) !important;
+    }
+    .bg-soft-black-tint-700 {
+      --v-theme-overlay-multiplier: var(--v-theme-soft-black-tint-700-overlay-multiplier);
+      background-color: rgb(var(--v-theme-soft-black-tint-700)) !important;
+      color: rgb(var(--v-theme-on-soft-black-tint-700)) !important;
+    }
+    .bg-soft-black-tint-800 {
+      --v-theme-overlay-multiplier: var(--v-theme-soft-black-tint-800-overlay-multiplier);
+      background-color: rgb(var(--v-theme-soft-black-tint-800)) !important;
+      color: rgb(var(--v-theme-on-soft-black-tint-800)) !important;
+    }
+    .bg-tiger {
+      --v-theme-overlay-multiplier: var(--v-theme-tiger-overlay-multiplier);
+      background-color: rgb(var(--v-theme-tiger)) !important;
+      color: rgb(var(--v-theme-on-tiger)) !important;
+    }
+    .bg-toggle-unselected {
+      --v-theme-overlay-multiplier: var(--v-theme-toggle-unselected-overlay-multiplier);
+      background-color: rgb(var(--v-theme-toggle-unselected)) !important;
+      color: rgb(var(--v-theme-on-toggle-unselected)) !important;
+    }
+    .bg-turf {
+      --v-theme-overlay-multiplier: var(--v-theme-turf-overlay-multiplier);
+      background-color: rgb(var(--v-theme-turf)) !important;
+      color: rgb(var(--v-theme-on-turf)) !important;
+    }
+    .bg-video-placeholder {
+      --v-theme-overlay-multiplier: var(--v-theme-video-placeholder-overlay-multiplier);
+      background-color: rgb(var(--v-theme-video-placeholder)) !important;
+      color: rgb(var(--v-theme-on-video-placeholder)) !important;
+    }
+    .bg-video-track {
+      --v-theme-overlay-multiplier: var(--v-theme-video-track-overlay-multiplier);
+      background-color: rgb(var(--v-theme-video-track)) !important;
+      color: rgb(var(--v-theme-on-video-track)) !important;
+    }
+    .bg-white {
+      --v-theme-overlay-multiplier: var(--v-theme-white-overlay-multiplier);
+      background-color: rgb(var(--v-theme-white)) !important;
+      color: rgb(var(--v-theme-on-white)) !important;
+    }
+    .bg-toggle-on {
+      --v-theme-overlay-multiplier: var(--v-theme-toggle-on-overlay-multiplier);
+      background-color: rgb(var(--v-theme-toggle-on)) !important;
+      color: rgb(var(--v-theme-on-toggle-on)) !important;
+    }
+    .bg-toggle-off {
+      --v-theme-overlay-multiplier: var(--v-theme-toggle-off-overlay-multiplier);
+      background-color: rgb(var(--v-theme-toggle-off)) !important;
+      color: rgb(var(--v-theme-on-toggle-off)) !important;
+    }
+    .text-background {
+      color: rgb(var(--v-theme-background)) !important;
+    }
+    .border-background {
+      --v-border-color: var(--v-theme-background);
+    }
+    .text-surface {
+      color: rgb(var(--v-theme-surface)) !important;
+    }
+    .border-surface {
+      --v-border-color: var(--v-theme-surface);
+    }
+    .text-surface-bright {
+      color: rgb(var(--v-theme-surface-bright)) !important;
+    }
+    .border-surface-bright {
+      --v-border-color: var(--v-theme-surface-bright);
+    }
+    .text-surface-light {
+      color: rgb(var(--v-theme-surface-light)) !important;
+    }
+    .border-surface-light {
+      --v-border-color: var(--v-theme-surface-light);
+    }
+    .text-surface-variant {
+      color: rgb(var(--v-theme-surface-variant)) !important;
+    }
+    .border-surface-variant {
+      --v-border-color: var(--v-theme-surface-variant);
+    }
+    .on-surface-variant {
+      color: rgb(var(--v-theme-on-surface-variant)) !important;
+    }
+    .text-primary {
+      color: rgb(var(--v-theme-primary)) !important;
+    }
+    .border-primary {
+      --v-border-color: var(--v-theme-primary);
+    }
+    .text-primary-darken-1 {
+      color: rgb(var(--v-theme-primary-darken-1)) !important;
+    }
+    .border-primary-darken-1 {
+      --v-border-color: var(--v-theme-primary-darken-1);
+    }
+    .text-secondary {
+      color: rgb(var(--v-theme-secondary)) !important;
+    }
+    .border-secondary {
+      --v-border-color: var(--v-theme-secondary);
+    }
+    .text-secondary-darken-1 {
+      color: rgb(var(--v-theme-secondary-darken-1)) !important;
+    }
+    .border-secondary-darken-1 {
+      --v-border-color: var(--v-theme-secondary-darken-1);
+    }
+    .text-error {
+      color: rgb(var(--v-theme-error)) !important;
+    }
+    .border-error {
+      --v-border-color: var(--v-theme-error);
+    }
+    .text-info {
+      color: rgb(var(--v-theme-info)) !important;
+    }
+    .border-info {
+      --v-border-color: var(--v-theme-info);
+    }
+    .text-success {
+      color: rgb(var(--v-theme-success)) !important;
+    }
+    .border-success {
+      --v-border-color: var(--v-theme-success);
+    }
+    .text-warning {
+      color: rgb(var(--v-theme-warning)) !important;
+    }
+    .border-warning {
+      --v-border-color: var(--v-theme-warning);
+    }
+    .on-background {
+      color: rgb(var(--v-theme-on-background)) !important;
+    }
+    .on-surface {
+      color: rgb(var(--v-theme-on-surface)) !important;
+    }
+    .on-surface-bright {
+      color: rgb(var(--v-theme-on-surface-bright)) !important;
+    }
+    .on-surface-light {
+      color: rgb(var(--v-theme-on-surface-light)) !important;
+    }
+    .on-primary {
+      color: rgb(var(--v-theme-on-primary)) !important;
+    }
+    .on-primary-darken-1 {
+      color: rgb(var(--v-theme-on-primary-darken-1)) !important;
+    }
+    .on-secondary {
+      color: rgb(var(--v-theme-on-secondary)) !important;
+    }
+    .on-secondary-darken-1 {
+      color: rgb(var(--v-theme-on-secondary-darken-1)) !important;
+    }
+    .on-error {
+      color: rgb(var(--v-theme-on-error)) !important;
+    }
+    .on-info {
+      color: rgb(var(--v-theme-on-info)) !important;
+    }
+    .on-success {
+      color: rgb(var(--v-theme-on-success)) !important;
+    }
+    .on-warning {
+      color: rgb(var(--v-theme-on-warning)) !important;
+    }
+    .text-accent {
+      color: rgb(var(--v-theme-accent)) !important;
+    }
+    .border-accent {
+      --v-border-color: var(--v-theme-accent);
+    }
+    .text-background-overlay {
+      color: rgb(var(--v-theme-background-overlay)) !important;
+    }
+    .border-background-overlay {
+      --v-border-color: var(--v-theme-background-overlay);
+    }
+    .text-black {
+      color: rgb(var(--v-theme-black)) !important;
+    }
+    .border-black {
+      --v-border-color: var(--v-theme-black);
+    }
+    .text-primary-black {
+      color: rgb(var(--v-theme-primary-black)) !important;
+    }
+    .border-primary-black {
+      --v-border-color: var(--v-theme-primary-black);
+    }
+    .text-blue-darker-1 {
+      color: rgb(var(--v-theme-blue-darker-1)) !important;
+    }
+    .border-blue-darker-1 {
+      --v-border-color: var(--v-theme-blue-darker-1);
+    }
+    .text-cobalt {
+      color: rgb(var(--v-theme-cobalt)) !important;
+    }
+    .border-cobalt {
+      --v-border-color: var(--v-theme-cobalt);
+    }
+    .text-cobalt-600 {
+      color: rgb(var(--v-theme-cobalt-600)) !important;
+    }
+    .border-cobalt-600 {
+      --v-border-color: var(--v-theme-cobalt-600);
+    }
+    .text-cobalt-20 {
+      color: rgb(var(--v-theme-cobalt-20)) !important;
+    }
+    .border-cobalt-20 {
+      --v-border-color: var(--v-theme-cobalt-20);
+    }
+    .text-cobalt-light {
+      color: rgb(var(--v-theme-cobalt-light)) !important;
+    }
+    .border-cobalt-light {
+      --v-border-color: var(--v-theme-cobalt-light);
+    }
+    .text-cobalt-lighter-1 {
+      color: rgb(var(--v-theme-cobalt-lighter-1)) !important;
+    }
+    .border-cobalt-lighter-1 {
+      --v-border-color: var(--v-theme-cobalt-lighter-1);
+    }
+    .text-cobalt-tint-100 {
+      color: rgb(var(--v-theme-cobalt-tint-100)) !important;
+    }
+    .border-cobalt-tint-100 {
+      --v-border-color: var(--v-theme-cobalt-tint-100);
+    }
+    .text-cobalt-tint-150 {
+      color: rgb(var(--v-theme-cobalt-tint-150)) !important;
+    }
+    .border-cobalt-tint-150 {
+      --v-border-color: var(--v-theme-cobalt-tint-150);
+    }
+    .text-cobalt-tint-200 {
+      color: rgb(var(--v-theme-cobalt-tint-200)) !important;
+    }
+    .border-cobalt-tint-200 {
+      --v-border-color: var(--v-theme-cobalt-tint-200);
+    }
+    .text-cobalt-tint-50 {
+      color: rgb(var(--v-theme-cobalt-tint-50)) !important;
+    }
+    .border-cobalt-tint-50 {
+      --v-border-color: var(--v-theme-cobalt-tint-50);
+    }
+    .text-coral {
+      color: rgb(var(--v-theme-coral)) !important;
+    }
+    .border-coral {
+      --v-border-color: var(--v-theme-coral);
+    }
+    .text-divider {
+      color: rgb(var(--v-theme-divider)) !important;
+    }
+    .border-divider {
+      --v-border-color: var(--v-theme-divider);
+    }
+    .text-golf {
+      color: rgb(var(--v-theme-golf)) !important;
+    }
+    .border-golf {
+      --v-border-color: var(--v-theme-golf);
+    }
+    .text-lemon {
+      color: rgb(var(--v-theme-lemon)) !important;
+    }
+    .border-lemon {
+      --v-border-color: var(--v-theme-lemon);
+    }
+    .text-muted {
+      color: rgb(var(--v-theme-muted)) !important;
+    }
+    .border-muted {
+      --v-border-color: var(--v-theme-muted);
+    }
+    .text-navy {
+      color: rgb(var(--v-theme-navy)) !important;
+    }
+    .border-navy {
+      --v-border-color: var(--v-theme-navy);
+    }
+    .text-neon {
+      color: rgb(var(--v-theme-neon)) !important;
+    }
+    .border-neon {
+      --v-border-color: var(--v-theme-neon);
+    }
+    .text-purple {
+      color: rgb(var(--v-theme-purple)) !important;
+    }
+    .border-purple {
+      --v-border-color: var(--v-theme-purple);
+    }
+    .text-primary-sand {
+      color: rgb(var(--v-theme-primary-sand)) !important;
+    }
+    .border-primary-sand {
+      --v-border-color: var(--v-theme-primary-sand);
+    }
+    .text-text-secondary {
+      color: rgb(var(--v-theme-text-secondary)) !important;
+    }
+    .border-text-secondary {
+      --v-border-color: var(--v-theme-text-secondary);
+    }
+    .text-red {
+      color: rgb(var(--v-theme-red)) !important;
+    }
+    .border-red {
+      --v-border-color: var(--v-theme-red);
+    }
+    .text-sand {
+      color: rgb(var(--v-theme-sand)) !important;
+    }
+    .border-sand {
+      --v-border-color: var(--v-theme-sand);
+    }
+    .text-soft-black {
+      color: rgb(var(--v-theme-soft-black)) !important;
+    }
+    .border-soft-black {
+      --v-border-color: var(--v-theme-soft-black);
+    }
+    .text-soft-black-tint-400 {
+      color: rgb(var(--v-theme-soft-black-tint-400)) !important;
+    }
+    .border-soft-black-tint-400 {
+      --v-border-color: var(--v-theme-soft-black-tint-400);
+    }
+    .text-soft-black-tint-500 {
+      color: rgb(var(--v-theme-soft-black-tint-500)) !important;
+    }
+    .border-soft-black-tint-500 {
+      --v-border-color: var(--v-theme-soft-black-tint-500);
+    }
+    .text-soft-black-tint-600 {
+      color: rgb(var(--v-theme-soft-black-tint-600)) !important;
+    }
+    .border-soft-black-tint-600 {
+      --v-border-color: var(--v-theme-soft-black-tint-600);
+    }
+    .text-soft-black-tint-700 {
+      color: rgb(var(--v-theme-soft-black-tint-700)) !important;
+    }
+    .border-soft-black-tint-700 {
+      --v-border-color: var(--v-theme-soft-black-tint-700);
+    }
+    .text-soft-black-tint-800 {
+      color: rgb(var(--v-theme-soft-black-tint-800)) !important;
+    }
+    .border-soft-black-tint-800 {
+      --v-border-color: var(--v-theme-soft-black-tint-800);
+    }
+    .text-tiger {
+      color: rgb(var(--v-theme-tiger)) !important;
+    }
+    .border-tiger {
+      --v-border-color: var(--v-theme-tiger);
+    }
+    .text-toggle-unselected {
+      color: rgb(var(--v-theme-toggle-unselected)) !important;
+    }
+    .border-toggle-unselected {
+      --v-border-color: var(--v-theme-toggle-unselected);
+    }
+    .text-turf {
+      color: rgb(var(--v-theme-turf)) !important;
+    }
+    .border-turf {
+      --v-border-color: var(--v-theme-turf);
+    }
+    .text-video-placeholder {
+      color: rgb(var(--v-theme-video-placeholder)) !important;
+    }
+    .border-video-placeholder {
+      --v-border-color: var(--v-theme-video-placeholder);
+    }
+    .text-video-track {
+      color: rgb(var(--v-theme-video-track)) !important;
+    }
+    .border-video-track {
+      --v-border-color: var(--v-theme-video-track);
+    }
+    .text-white {
+      color: rgb(var(--v-theme-white)) !important;
+    }
+    .border-white {
+      --v-border-color: var(--v-theme-white);
+    }
+    .text-toggle-on {
+      color: rgb(var(--v-theme-toggle-on)) !important;
+    }
+    .border-toggle-on {
+      --v-border-color: var(--v-theme-toggle-on);
+    }
+    .text-toggle-off {
+      color: rgb(var(--v-theme-toggle-off)) !important;
+    }
+    .border-toggle-off {
+      --v-border-color: var(--v-theme-toggle-off);
+    }
+    .on-accent {
+      color: rgb(var(--v-theme-on-accent)) !important;
+    }
+    .on-background-overlay {
+      color: rgb(var(--v-theme-on-background-overlay)) !important;
+    }
+    .on-black {
+      color: rgb(var(--v-theme-on-black)) !important;
+    }
+    .on-primary-black {
+      color: rgb(var(--v-theme-on-primary-black)) !important;
+    }
+    .on-blue-darker-1 {
+      color: rgb(var(--v-theme-on-blue-darker-1)) !important;
+    }
+    .on-cobalt {
+      color: rgb(var(--v-theme-on-cobalt)) !important;
+    }
+    .on-cobalt-600 {
+      color: rgb(var(--v-theme-on-cobalt-600)) !important;
+    }
+    .on-cobalt-20 {
+      color: rgb(var(--v-theme-on-cobalt-20)) !important;
+    }
+    .on-cobalt-light {
+      color: rgb(var(--v-theme-on-cobalt-light)) !important;
+    }
+    .on-cobalt-lighter-1 {
+      color: rgb(var(--v-theme-on-cobalt-lighter-1)) !important;
+    }
+    .on-cobalt-tint-100 {
+      color: rgb(var(--v-theme-on-cobalt-tint-100)) !important;
+    }
+    .on-cobalt-tint-150 {
+      color: rgb(var(--v-theme-on-cobalt-tint-150)) !important;
+    }
+    .on-cobalt-tint-200 {
+      color: rgb(var(--v-theme-on-cobalt-tint-200)) !important;
+    }
+    .on-cobalt-tint-50 {
+      color: rgb(var(--v-theme-on-cobalt-tint-50)) !important;
+    }
+    .on-coral {
+      color: rgb(var(--v-theme-on-coral)) !important;
+    }
+    .on-divider {
+      color: rgb(var(--v-theme-on-divider)) !important;
+    }
+    .on-golf {
+      color: rgb(var(--v-theme-on-golf)) !important;
+    }
+    .on-lemon {
+      color: rgb(var(--v-theme-on-lemon)) !important;
+    }
+    .on-muted {
+      color: rgb(var(--v-theme-on-muted)) !important;
+    }
+    .on-navy {
+      color: rgb(var(--v-theme-on-navy)) !important;
+    }
+    .on-neon {
+      color: rgb(var(--v-theme-on-neon)) !important;
+    }
+    .on-purple {
+      color: rgb(var(--v-theme-on-purple)) !important;
+    }
+    .on-primary-sand {
+      color: rgb(var(--v-theme-on-primary-sand)) !important;
+    }
+    .on-text-secondary {
+      color: rgb(var(--v-theme-on-text-secondary)) !important;
+    }
+    .on-red {
+      color: rgb(var(--v-theme-on-red)) !important;
+    }
+    .on-sand {
+      color: rgb(var(--v-theme-on-sand)) !important;
+    }
+    .on-soft-black {
+      color: rgb(var(--v-theme-on-soft-black)) !important;
+    }
+    .on-soft-black-tint-400 {
+      color: rgb(var(--v-theme-on-soft-black-tint-400)) !important;
+    }
+    .on-soft-black-tint-500 {
+      color: rgb(var(--v-theme-on-soft-black-tint-500)) !important;
+    }
+    .on-soft-black-tint-600 {
+      color: rgb(var(--v-theme-on-soft-black-tint-600)) !important;
+    }
+    .on-soft-black-tint-700 {
+      color: rgb(var(--v-theme-on-soft-black-tint-700)) !important;
+    }
+    .on-soft-black-tint-800 {
+      color: rgb(var(--v-theme-on-soft-black-tint-800)) !important;
+    }
+    .on-tiger {
+      color: rgb(var(--v-theme-on-tiger)) !important;
+    }
+    .on-toggle-unselected {
+      color: rgb(var(--v-theme-on-toggle-unselected)) !important;
+    }
+    .on-turf {
+      color: rgb(var(--v-theme-on-turf)) !important;
+    }
+    .on-video-placeholder {
+      color: rgb(var(--v-theme-on-video-placeholder)) !important;
+    }
+    .on-video-track {
+      color: rgb(var(--v-theme-on-video-track)) !important;
+    }
+    .on-white {
+      color: rgb(var(--v-theme-on-white)) !important;
+    }
+    .on-toggle-on {
+      color: rgb(var(--v-theme-on-toggle-on)) !important;
+    }
+    .on-toggle-off {
+      color: rgb(var(--v-theme-on-toggle-off)) !important;
+    }
+</style><script id="auth-waf-sdk" async="" src="https://662268862231.edge.sdk.awswaf.com/662268862231/8086d9ba51e2/challenge.js"></script></head>
+  <body>
+    <div id="app" data-v-app=""><div data-v-14a0412a="" data-v-f19a779b="" class="auth-page"><header data-v-ecf2e27b="" data-v-14a0412a="" class="mobile-header"><div data-v-ecf2e27b="" class="mobile-header__top"><div data-v-ecf2e27b="" class="mobile-header__leading"><div data-v-ecf2e27b="" class="mobile-header__logo"><img data-v-ecf2e27b="" src="/releases/819d712e918d2f261d720289aa2c0b81a0098021/assets/sso-shield-Dhvfu8fb.svg" alt=""></div><div data-v-ecf2e27b="" class="mobile-header__venue"><span data-v-ecf2e27b="" class="mobile-header__brand">TOPGOLF</span><!----></div></div></div></header><p data-v-f19a779b="" class="auth-sr-only" role="status" aria-live="polite" aria-atomic="true"></p><!----><main data-v-14a0412a="" class="auth-page__main" aria-busy="false"><!----><div data-v-f19a779b="" class="auth-stack"><div data-v-f19a779b="" class="status-region" tabindex="-1"><div data-v-0a987da8="" data-v-f19a779b="" class="title-block" data-testid="journey-status"><h1 data-v-0a987da8="" class="page-title">Sign in</h1><p data-v-0a987da8="" class="description">Enter your mobile phone number. We’ll find your account or help you create one.</p></div></div><!----><!----><form data-v-f19a779b="" class="auth-section" novalidate=""><div data-v-219a161c="" data-v-f19a779b="" class="phone-input"><div data-v-219a161c="" class="phone-input__row"><div data-v-219a161c="" class="phone-input__country"><span data-v-219a161c="" aria-hidden="true">+1 <span data-v-219a161c="" class="phone-input__chevron">⌄</span></span><select data-v-219a161c="" id="phone-country" aria-label="Country or region" autocomplete="country" value="US"><option data-v-219a161c="" value="US">United States (+1)</option><option data-v-219a161c="" value="AF">Afghanistan (+93)</option><option data-v-219a161c="" value="AX">Åland Islands (+358)</option><option data-v-219a161c="" value="AL">Albania (+355)</option><option data-v-219a161c="" value="DZ">Algeria (+213)</option><option data-v-219a161c="" value="AS">American Samoa (+1)</option><option data-v-219a161c="" value="AD">Andorra (+376)</option><option data-v-219a161c="" value="AO">Angola (+244)</option><option data-v-219a161c="" value="AI">Anguilla (+1)</option><option data-v-219a161c="" value="AG">Antigua &amp; Barbuda (+1)</option><option data-v-219a161c="" value="AR">Argentina (+54)</option><option data-v-219a161c="" value="AM">Armenia (+374)</option><option data-v-219a161c="" value="AW">Aruba (+297)</option><option data-v-219a161c="" value="AC">Ascension Island (+247)</option><option data-v-219a161c="" value="AU">Australia (+61)</option><option data-v-219a161c="" value="AT">Austria (+43)</option><option data-v-219a161c="" value="AZ">Azerbaijan (+994)</option><option data-v-219a161c="" value="BS">Bahamas (+1)</option><option data-v-219a161c="" value="BH">Bahrain (+973)</option><option data-v-219a161c="" value="BD">Bangladesh (+880)</option><option data-v-219a161c="" value="BB">Barbados (+1)</option><option data-v-219a161c="" value="BY">Belarus (+375)</option><option data-v-219a161c="" value="BE">Belgium (+32)</option><option data-v-219a161c="" value="BZ">Belize (+501)</option><option data-v-219a161c="" value="BJ">Benin (+229)</option><option data-v-219a161c="" value="BM">Bermuda (+1)</option><option data-v-219a161c="" value="BT">Bhutan (+975)</option><option data-v-219a161c="" value="BO">Bolivia (+591)</option><option data-v-219a161c="" value="BA">Bosnia &amp; Herzegovina (+387)</option><option data-v-219a161c="" value="BW">Botswana (+267)</option><option data-v-219a161c="" value="BR">Brazil (+55)</option><option data-v-219a161c="" value="IO">British Indian Ocean Territory (+246)</option><option data-v-219a161c="" value="VG">British Virgin Islands (+1)</option><option data-v-219a161c="" value="BN">Brunei (+673)</option><option data-v-219a161c="" value="BG">Bulgaria (+359)</option><option data-v-219a161c="" value="BF">Burkina Faso (+226)</option><option data-v-219a161c="" value="BI">Burundi (+257)</option><option data-v-219a161c="" value="KH">Cambodia (+855)</option><option data-v-219a161c="" value="CM">Cameroon (+237)</option><option data-v-219a161c="" value="CA">Canada (+1)</option><option data-v-219a161c="" value="CV">Cape Verde (+238)</option><option data-v-219a161c="" value="BQ">Caribbean Netherlands (+599)</option><option data-v-219a161c="" value="KY">Cayman Islands (+1)</option><option data-v-219a161c="" value="CF">Central African Republic (+236)</option><option data-v-219a161c="" value="TD">Chad (+235)</option><option data-v-219a161c="" value="CL">Chile (+56)</option><option data-v-219a161c="" value="CN">China (+86)</option><option data-v-219a161c="" value="CX">Christmas Island (+61)</option><option data-v-219a161c="" value="CC">Cocos (Keeling) Islands (+61)</option><option data-v-219a161c="" value="CO">Colombia (+57)</option><option data-v-219a161c="" value="KM">Comoros (+269)</option><option data-v-219a161c="" value="CG">Congo - Brazzaville (+242)</option><option data-v-219a161c="" value="CD">Congo - Kinshasa (+243)</option><option data-v-219a161c="" value="CK">Cook Islands (+682)</option><option data-v-219a161c="" value="CR">Costa Rica (+506)</option><option data-v-219a161c="" value="CI">Côte d’Ivoire (+225)</option><option data-v-219a161c="" value="HR">Croatia (+385)</option><option data-v-219a161c="" value="CU">Cuba (+53)</option><option data-v-219a161c="" value="CW">Curaçao (+599)</option><option data-v-219a161c="" value="CY">Cyprus (+357)</option><option data-v-219a161c="" value="CZ">Czechia (+420)</option><option data-v-219a161c="" value="DK">Denmark (+45)</option><option data-v-219a161c="" value="DJ">Djibouti (+253)</option><option data-v-219a161c="" value="DM">Dominica (+1)</option><option data-v-219a161c="" value="DO">Dominican Republic (+1)</option><option data-v-219a161c="" value="EC">Ecuador (+593)</option><option data-v-219a161c="" value="EG">Egypt (+20)</option><option data-v-219a161c="" value="SV">El Salvador (+503)</option><option data-v-219a161c="" value="GQ">Equatorial Guinea (+240)</option><option data-v-219a161c="" value="ER">Eritrea (+291)</option><option data-v-219a161c="" value="EE">Estonia (+372)</option><option data-v-219a161c="" value="SZ">Eswatini (+268)</option><option data-v-219a161c="" value="ET">Ethiopia (+251)</option><option data-v-219a161c="" value="FK">Falkland Islands (Islas Malvinas) (+500)</option><option data-v-219a161c="" value="FO">Faroe Islands (+298)</option><option data-v-219a161c="" value="FJ">Fiji (+679)</option><option data-v-219a161c="" value="FI">Finland (+358)</option><option data-v-219a161c="" value="FR">France (+33)</option><option data-v-219a161c="" value="GF">French Guiana (+594)</option><option data-v-219a161c="" value="PF">French Polynesia (+689)</option><option data-v-219a161c="" value="GA">Gabon (+241)</option><option data-v-219a161c="" value="GM">Gambia (+220)</option><option data-v-219a161c="" value="GE">Georgia (+995)</option><option data-v-219a161c="" value="DE">Germany (+49)</option><option data-v-219a161c="" value="GH">Ghana (+233)</option><option data-v-219a161c="" value="GI">Gibraltar (+350)</option><option data-v-219a161c="" value="GR">Greece (+30)</option><option data-v-219a161c="" value="GL">Greenland (+299)</option><option data-v-219a161c="" value="GD">Grenada (+1)</option><option data-v-219a161c="" value="GP">Guadeloupe (+590)</option><option data-v-219a161c="" value="GU">Guam (+1)</option><option data-v-219a161c="" value="GT">Guatemala (+502)</option><option data-v-219a161c="" value="GG">Guernsey (+44)</option><option data-v-219a161c="" value="GN">Guinea (+224)</option><option data-v-219a161c="" value="GW">Guinea-Bissau (+245)</option><option data-v-219a161c="" value="GY">Guyana (+592)</option><option data-v-219a161c="" value="HT">Haiti (+509)</option><option data-v-219a161c="" value="HN">Honduras (+504)</option><option data-v-219a161c="" value="HK">Hong Kong (+852)</option><option data-v-219a161c="" value="HU">Hungary (+36)</option><option data-v-219a161c="" value="IS">Iceland (+354)</option><option data-v-219a161c="" value="IN">India (+91)</option><option data-v-219a161c="" value="ID">Indonesia (+62)</option><option data-v-219a161c="" value="IR">Iran (+98)</option><option data-v-219a161c="" value="IQ">Iraq (+964)</option><option data-v-219a161c="" value="IE">Ireland (+353)</option><option data-v-219a161c="" value="IM">Isle of Man (+44)</option><option data-v-219a161c="" value="IL">Israel (+972)</option><option data-v-219a161c="" value="IT">Italy (+39)</option><option data-v-219a161c="" value="JM">Jamaica (+1)</option><option data-v-219a161c="" value="JP">Japan (+81)</option><option data-v-219a161c="" value="JE">Jersey (+44)</option><option data-v-219a161c="" value="JO">Jordan (+962)</option><option data-v-219a161c="" value="KZ">Kazakhstan (+7)</option><option data-v-219a161c="" value="KE">Kenya (+254)</option><option data-v-219a161c="" value="KI">Kiribati (+686)</option><option data-v-219a161c="" value="XK">Kosovo (+383)</option><option data-v-219a161c="" value="KW">Kuwait (+965)</option><option data-v-219a161c="" value="KG">Kyrgyzstan (+996)</option><option data-v-219a161c="" value="LA">Laos (+856)</option><option data-v-219a161c="" value="LV">Latvia (+371)</option><option data-v-219a161c="" value="LB">Lebanon (+961)</option><option data-v-219a161c="" value="LS">Lesotho (+266)</option><option data-v-219a161c="" value="LR">Liberia (+231)</option><option data-v-219a161c="" value="LY">Libya (+218)</option><option data-v-219a161c="" value="LI">Liechtenstein (+423)</option><option data-v-219a161c="" value="LT">Lithuania (+370)</option><option data-v-219a161c="" value="LU">Luxembourg (+352)</option><option data-v-219a161c="" value="MO">Macao (+853)</option><option data-v-219a161c="" value="MG">Madagascar (+261)</option><option data-v-219a161c="" value="MW">Malawi (+265)</option><option data-v-219a161c="" value="MY">Malaysia (+60)</option><option data-v-219a161c="" value="MV">Maldives (+960)</option><option data-v-219a161c="" value="ML">Mali (+223)</option><option data-v-219a161c="" value="MT">Malta (+356)</option><option data-v-219a161c="" value="MH">Marshall Islands (+692)</option><option data-v-219a161c="" value="MQ">Martinique (+596)</option><option data-v-219a161c="" value="MR">Mauritania (+222)</option><option data-v-219a161c="" value="MU">Mauritius (+230)</option><option data-v-219a161c="" value="YT">Mayotte (+262)</option><option data-v-219a161c="" value="MX">Mexico (+52)</option><option data-v-219a161c="" value="FM">Micronesia (+691)</option><option data-v-219a161c="" value="MD">Moldova (+373)</option><option data-v-219a161c="" value="MC">Monaco (+377)</option><option data-v-219a161c="" value="MN">Mongolia (+976)</option><option data-v-219a161c="" value="ME">Montenegro (+382)</option><option data-v-219a161c="" value="MS">Montserrat (+1)</option><option data-v-219a161c="" value="MA">Morocco (+212)</option><option data-v-219a161c="" value="MZ">Mozambique (+258)</option><option data-v-219a161c="" value="MM">Myanmar (Burma) (+95)</option><option data-v-219a161c="" value="NA">Namibia (+264)</option><option data-v-219a161c="" value="NR">Nauru (+674)</option><option data-v-219a161c="" value="NP">Nepal (+977)</option><option data-v-219a161c="" value="NL">Netherlands (+31)</option><option data-v-219a161c="" value="NC">New Caledonia (+687)</option><option data-v-219a161c="" value="NZ">New Zealand (+64)</option><option data-v-219a161c="" value="NI">Nicaragua (+505)</option><option data-v-219a161c="" value="NE">Niger (+227)</option><option data-v-219a161c="" value="NG">Nigeria (+234)</option><option data-v-219a161c="" value="NU">Niue (+683)</option><option data-v-219a161c="" value="NF">Norfolk Island (+672)</option><option data-v-219a161c="" value="KP">North Korea (+850)</option><option data-v-219a161c="" value="MK">North Macedonia (+389)</option><option data-v-219a161c="" value="MP">Northern Mariana Islands (+1)</option><option data-v-219a161c="" value="NO">Norway (+47)</option><option data-v-219a161c="" value="OM">Oman (+968)</option><option data-v-219a161c="" value="PK">Pakistan (+92)</option><option data-v-219a161c="" value="PW">Palau (+680)</option><option data-v-219a161c="" value="PS">Palestine (+970)</option><option data-v-219a161c="" value="PA">Panama (+507)</option><option data-v-219a161c="" value="PG">Papua New Guinea (+675)</option><option data-v-219a161c="" value="PY">Paraguay (+595)</option><option data-v-219a161c="" value="PE">Peru (+51)</option><option data-v-219a161c="" value="PH">Philippines (+63)</option><option data-v-219a161c="" value="PL">Poland (+48)</option><option data-v-219a161c="" value="PT">Portugal (+351)</option><option data-v-219a161c="" value="PR">Puerto Rico (+1)</option><option data-v-219a161c="" value="QA">Qatar (+974)</option><option data-v-219a161c="" value="RE">Réunion (+262)</option><option data-v-219a161c="" value="RO">Romania (+40)</option><option data-v-219a161c="" value="RU">Russia (+7)</option><option data-v-219a161c="" value="RW">Rwanda (+250)</option><option data-v-219a161c="" value="WS">Samoa (+685)</option><option data-v-219a161c="" value="SM">San Marino (+378)</option><option data-v-219a161c="" value="ST">São Tomé &amp; Príncipe (+239)</option><option data-v-219a161c="" value="SA">Saudi Arabia (+966)</option><option data-v-219a161c="" value="SN">Senegal (+221)</option><option data-v-219a161c="" value="RS">Serbia (+381)</option><option data-v-219a161c="" value="SC">Seychelles (+248)</option><option data-v-219a161c="" value="SL">Sierra Leone (+232)</option><option data-v-219a161c="" value="SG">Singapore (+65)</option><option data-v-219a161c="" value="SX">Sint Maarten (+1)</option><option data-v-219a161c="" value="SK">Slovakia (+421)</option><option data-v-219a161c="" value="SI">Slovenia (+386)</option><option data-v-219a161c="" value="SB">Solomon Islands (+677)</option><option data-v-219a161c="" value="SO">Somalia (+252)</option><option data-v-219a161c="" value="ZA">South Africa (+27)</option><option data-v-219a161c="" value="KR">South Korea (+82)</option><option data-v-219a161c="" value="SS">South Sudan (+211)</option><option data-v-219a161c="" value="ES">Spain (+34)</option><option data-v-219a161c="" value="LK">Sri Lanka (+94)</option><option data-v-219a161c="" value="BL">St. Barthélemy (+590)</option><option data-v-219a161c="" value="SH">St. Helena (+290)</option><option data-v-219a161c="" value="KN">St. Kitts &amp; Nevis (+1)</option><option data-v-219a161c="" value="LC">St. Lucia (+1)</option><option data-v-219a161c="" value="MF">St. Martin (+590)</option><option data-v-219a161c="" value="PM">St. Pierre &amp; Miquelon (+508)</option><option data-v-219a161c="" value="VC">St. Vincent &amp; Grenadines (+1)</option><option data-v-219a161c="" value="SD">Sudan (+249)</option><option data-v-219a161c="" value="SR">Suriname (+597)</option><option data-v-219a161c="" value="SJ">Svalbard &amp; Jan Mayen (+47)</option><option data-v-219a161c="" value="SE">Sweden (+46)</option><option data-v-219a161c="" value="CH">Switzerland (+41)</option><option data-v-219a161c="" value="SY">Syria (+963)</option><option data-v-219a161c="" value="TW">Taiwan (+886)</option><option data-v-219a161c="" value="TJ">Tajikistan (+992)</option><option data-v-219a161c="" value="TZ">Tanzania (+255)</option><option data-v-219a161c="" value="TH">Thailand (+66)</option><option data-v-219a161c="" value="TL">Timor-Leste (+670)</option><option data-v-219a161c="" value="TG">Togo (+228)</option><option data-v-219a161c="" value="TK">Tokelau (+690)</option><option data-v-219a161c="" value="TO">Tonga (+676)</option><option data-v-219a161c="" value="TT">Trinidad &amp; Tobago (+1)</option><option data-v-219a161c="" value="TA">Tristan da Cunha (+290)</option><option data-v-219a161c="" value="TN">Tunisia (+216)</option><option data-v-219a161c="" value="TR">Türkiye (+90)</option><option data-v-219a161c="" value="TM">Turkmenistan (+993)</option><option data-v-219a161c="" value="TC">Turks &amp; Caicos Islands (+1)</option><option data-v-219a161c="" value="TV">Tuvalu (+688)</option><option data-v-219a161c="" value="VI">U.S. Virgin Islands (+1)</option><option data-v-219a161c="" value="UG">Uganda (+256)</option><option data-v-219a161c="" value="UA">Ukraine (+380)</option><option data-v-219a161c="" value="AE">United Arab Emirates (+971)</option><option data-v-219a161c="" value="GB">United Kingdom (+44)</option><option data-v-219a161c="" value="UY">Uruguay (+598)</option><option data-v-219a161c="" value="UZ">Uzbekistan (+998)</option><option data-v-219a161c="" value="VU">Vanuatu (+678)</option><option data-v-219a161c="" value="VA">Vatican City (+39)</option><option data-v-219a161c="" value="VE">Venezuela (+58)</option><option data-v-219a161c="" value="VN">Vietnam (+84)</option><option data-v-219a161c="" value="WF">Wallis &amp; Futuna (+681)</option><option data-v-219a161c="" value="EH">Western Sahara (+212)</option><option data-v-219a161c="" value="YE">Yemen (+967)</option><option data-v-219a161c="" value="ZM">Zambia (+260)</option><option data-v-219a161c="" value="ZW">Zimbabwe (+263)</option></select></div><div data-v-219a161c="" class="phone-input__number auth-field auth-field--error"><label data-v-219a161c="" class="auth-field__label phone-input__label" for="phone">Mobile number</label><input data-v-219a161c="" id="phone" class="auth-input phone-input__field" type="tel" inputmode="tel" autocomplete="tel" aria-invalid="true" aria-describedby="phone-error" value=""></div></div><p data-v-219a161c="" id="phone-error" class="auth-error" role="alert">Enter a valid mobile number for your selected country.</p></div><button data-v-fab2e662="" data-v-f19a779b="" type="submit" class="auth-button action-btn" disabled=""><span data-v-fab2e662="" class="action-btn__label">Continue</span></button><button data-v-f19a779b="" type="button" class="auth-link">Sign in with passkey</button></form><!----><!----><!----><!----></div></main></div></div>
+
+
+<!----></body></html>
