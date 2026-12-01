@@ -27,19 +27,22 @@ const SET_VALUE = `(el, value) => {
 const AT_STAGE = `(stage) => {
   const text = (document.body?.innerText || '').toLowerCase();
   const has = (re) => re.test(text);
-  const visible = (el) => !!(el && el.offsetParent !== null);
+  const visible = (el) => !!(el && el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden');
   const byText = (selector, re) => Array.from(document.querySelectorAll(selector)).find((el) => visible(el) && re.test((el.textContent || '').trim()));
   const signUp = byText('a,button', /sign up/i);
-  const byPhone = byText('span,button,div,a', /^by phone$/i);
+  const byPhone = byText('.mode-label,span,button,div,a', /^by phone$/i);
+  const byEmail = byText('.mode-label,span,button,div,a', /^by email$/i);
   const phoneInput = visible(document.querySelector('.phone-input input[placeholder*="phone number" i]'))
     || visible(document.querySelector('input[placeholder="Please enter phone number"]'));
   const password = visible(document.querySelector('input[placeholder*="Set Password" i]'));
   const confirm = visible(document.querySelector('input[placeholder="Confirm Password"]'));
-  if (stage === 'landing') return !!signUp && !password;
-  if (stage === 'method') return !!byPhone && !password;
-  if (stage === 'form') return !!(phoneInput && password && confirm);
+  const nextStep = byText('button', /next step/i);
+  const phoneModeActive = !!(byPhone && byPhone.classList.contains('active'));
+  if (stage === 'landing') return !!signUp && !byPhone && !password;
+  if (stage === 'method') return !!(byPhone && byEmail && nextStep) && !phoneInput;
+  if (stage === 'form') return !!(phoneInput && password && confirm && (phoneModeActive || byPhone));
   if (stage === 'submitted') {
-    const stillForm = !!(phoneInput && password && confirm && byText('button', /next step/i));
+    const stillForm = !!(phoneInput && password && confirm && nextStep);
     return !stillForm && (has('verification') || has('verify') || has('code') || has('success') || has('welcome') || location.pathname !== '/quote/AAPL/chart');
   }
   return false;
@@ -55,12 +58,15 @@ const CLICK_SIGNUP = `() => {
 }`;
 
 const CLICK_BY_PHONE = `() => {
-  const el = Array.from(document.querySelectorAll('span,button,div,a')).find((node) => {
+  const visible = (el) => !!(el && el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden');
+  const el = Array.from(document.querySelectorAll('.mode-label,span,button,div,a')).find((node) => {
     const text = (node.textContent || '').trim().toLowerCase();
-    return text === 'by phone' && node.offsetParent !== null;
+    return text === 'by phone' && visible(node);
   });
-  if (el) { el.click(); return true; }
-  return false;
+  if (!el) return false;
+  el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+  el.click();
+  return true;
 }`;
 
 const SELECT_COUNTRY = `(arg) => {
@@ -178,6 +184,13 @@ export const tradeupService: AutomationService = {
     await pause(stop);
     if (!await view.evaluate<boolean>(CLICK_BY_PHONE)) throw new Error('TradeUp: By Phone option not found');
     await log('by phone selected');
+
+    // Vue may need a moment to switch the form mode and render phone inputs.
+    await sleepStoppable(800, stop);
+    if (!await view.evaluate<boolean>(AT_STAGE, 'form').catch(() => false)) {
+      await view.evaluate<boolean>(CLICK_BY_PHONE).catch(() => false);
+      await sleepStoppable(800, stop);
+    }
 
     await waitForStage(view, 'form', stop);
     await pause(stop);
