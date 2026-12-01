@@ -43,8 +43,6 @@ export interface AutomationService {
   startUrl: string;
   /** Services that need a temporary email/code. Defaults to true for existing adapters. */
   usesTempMail?: boolean;
-  /** Reset the entire embedded browser after every completed run, not only between batches. */
-  resetAfterEachRun?: boolean;
   /** Optional hook used after a reset to confirm the form is ready before the next run. */
   waitForStart?(view: ServiceView, stop: () => boolean, timeoutMs?: number): Promise<void>;
   run(ctx: RunContext): Promise<void | string>;

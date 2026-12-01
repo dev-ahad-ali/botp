@@ -45,11 +45,6 @@ async function main() {
       create: { key: 'bumrungrad', name: 'Bumrungrad', enabled: true },
       update: { name: 'Bumrungrad', enabled: true },
     }),
-    prisma.service.upsert({
-      where: { key: 'tradeup' },
-      create: { key: 'tradeup', name: 'TradeUp', enabled: true },
-      update: { name: 'TradeUp', enabled: true },
-    }),
   ]);
 
   const site = {

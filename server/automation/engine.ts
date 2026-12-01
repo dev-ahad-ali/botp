@@ -280,16 +280,9 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
             emit({ type: 'stage', stage: 'done' });
             if (!shouldStop) {
               try {
-                if (service.resetAfterEachRun) {
-                  emit({ type: 'log', runId: run.id, message: `${service.name}: resetting browser before next round` });
-                  await resetBrowserViews();
-                  await wait(BROWSER_RESET_PAUSE_MS);
-                  if (!shouldStop) await resetService(service, view);
-                } else {
-                  await resetService(service, view);
-                  await log('service reset to signup form');
-                  await wait(500);
-                }
+                await resetService(service, view);
+                await log('service reset to signup form');
+                await wait(500);
               } catch (err) {
                 if (shouldStop) break;
                 const message = err instanceof Error ? err.message : String(err);
@@ -308,25 +301,15 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
         }
 
         // After a service's batch, reset every embedded session before switching services.
-        // Services that already reset after every run only need the inter-service wait.
         if (!shouldStop) {
           const next = services[(services.indexOf(service) + 1) % services.length];
-          if (service.resetAfterEachRun) {
-            emit({
-              type: 'log',
-              runId: 0,
-              message: `${service.name}: ${SERVICE_BATCH_SIZE} rounds complete; waiting before ${next.name}`,
-            });
-            await wait(BROWSER_RESET_PAUSE_MS);
-          } else {
-            emit({
-              type: 'log',
-              runId: 0,
-              message: `${service.name}: ${SERVICE_BATCH_SIZE} rounds complete; resetting browser before ${next.name}`,
-            });
-            await resetBrowserViews();
-            await wait(BROWSER_RESET_PAUSE_MS);
-          }
+          emit({
+            type: 'log',
+            runId: 0,
+            message: `${service.name}: ${SERVICE_BATCH_SIZE} rounds complete; resetting browser before ${next.name}`,
+          });
+          await resetBrowserViews();
+          await wait(BROWSER_RESET_PAUSE_MS);
         }
       }
     }
