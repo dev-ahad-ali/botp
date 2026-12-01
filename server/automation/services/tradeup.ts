@@ -91,17 +91,18 @@ const SEARCH_COUNTRY = `(arg) => {
     const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     const desc = Object.getOwnPropertyDescriptor(proto, 'value');
     if (desc && desc.set) desc.set.call(el, value); else el.value = value;
+    el.focus();
     el.dispatchEvent(new Event('focus', { bubbles: true }));
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
-    el.dispatchEvent(new Event('keyup', { bubbles: true }));
+    el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
     return true;
   };
   const panel = document.querySelector('.tel-code-panel');
   const search = (panel || document.body)
     .querySelector('input[name="search-country-region"], input[placeholder*="Country/Region" i], .tel-code-input input');
   if (!search) return false;
-  search.focus();
+  set(search, '');
   set(search, String(arg.query || ''));
   return !!(panel && visible(panel));
 }`;
@@ -112,7 +113,17 @@ const PICK_COUNTRY = `(arg) => {
   const dialDigits = dial.replace(/\\D/g, '');
   const name = String(arg.country || '').trim();
   const visible = (el) => !!(el && el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden');
-  const candidates = Array.from(document.querySelectorAll('.tel-code-list .cell, .tel-code-panel li, .tel-code-panel .cell'))
+  const clickEl = (el) => {
+    el.scrollIntoView({ block: 'center' });
+    const rect = el.getBoundingClientRect();
+    const opts = { bubbles: true, cancelable: true, view: window, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
+    el.dispatchEvent(new MouseEvent('mousemove', opts));
+    el.dispatchEvent(new MouseEvent('mousedown', opts));
+    el.dispatchEvent(new MouseEvent('mouseup', opts));
+    el.dispatchEvent(new MouseEvent('click', opts));
+    el.click();
+  };
+  const candidates = Array.from(document.querySelectorAll('.tel-code-list .cell, .tel-code-panel li, .tel-code-panel .cell, .tel-code-list li'))
     .filter((el) => visible(el));
   let best = null;
   let bestScore = 0;
@@ -126,10 +137,9 @@ const PICK_COUNTRY = `(arg) => {
     if (s > bestScore) { best = el; bestScore = s; }
   }
   if (!best || bestScore <= 0) return '';
-  best.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-  best.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-  best.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-  best.click();
+  clickEl(best);
+  const inner = best.querySelector('.name, .code, span, div');
+  if (inner) clickEl(inner);
   return (best.textContent || '').replace(/\\s+/g, ' ').trim();
 }`;
 
@@ -221,22 +231,26 @@ export const tradeupService: AutomationService = {
     const query = String(number.country || dial || number.countryCode || '').trim();
 
     let selectedCountry = '';
-    for (let attempt = 1; attempt <= 3 && !selectedCountry; attempt++) {
+    for (let attempt = 1; attempt <= 4; attempt++) {
       if (stop()) return;
       await view.evaluate<boolean>(OPEN_COUNTRY_PANEL).catch(() => false);
-      await sleepStoppable(500, stop);
+      await sleepStoppable(600, stop);
       await view.evaluate<boolean>(SEARCH_COUNTRY, { query }).catch(() => false);
-      await sleepStoppable(900, stop);
+      await sleepStoppable(1200, stop);
+
       selectedCountry = await view.evaluate<string>(PICK_COUNTRY, {
         country: number.country,
         dialCode: number.dialCode,
       }).catch(() => '');
-      await sleepStoppable(500, stop);
+      await sleepStoppable(900, stop);
 
       const current = await view.evaluate<string>(READ_SELECTED_COUNTRY).catch(() => '');
       const currentDigits = current.replace(/\D/g, '');
-      if (dialDigits && currentDigits === dialDigits) break;
-      if (selectedCountry && !dialDigits) break;
+      if (dialDigits && currentDigits === dialDigits) {
+        selectedCountry = current;
+        break;
+      }
+      if (!dialDigits && selectedCountry) break;
       selectedCountry = '';
     }
 
