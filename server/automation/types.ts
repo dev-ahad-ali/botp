@@ -45,5 +45,5 @@ export interface AutomationService {
   usesTempMail?: boolean;
   /** Optional hook used after a reset to confirm the form is ready before the next run. */
   waitForStart?(view: ServiceView, stop: () => boolean, timeoutMs?: number): Promise<void>;
-  run(ctx: RunContext): Promise<void>;
+  run(ctx: RunContext): Promise<void | string>;
 }

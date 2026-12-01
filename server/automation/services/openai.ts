@@ -1,4 +1,7 @@
+import type { NumberInfo } from '../../numbers/client';
 import type { AutomationService, ServiceView } from '../types';
+
+export type OpenAIOutcome = 'ok' | 'failed-to-create-account';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -46,6 +49,14 @@ const AT_CODE_FORM = `() => {
   const resend = Array.from(document.querySelectorAll('button')).some((b) =>
     (b.textContent || b.innerText || '').toLowerCase().includes('resend text message'));
   return codeInput && (contactForm || heading || resend || text.includes('verification code'));
+}`;
+
+const READ_ERRORS = `() => {
+  const text = (document.body?.innerText || '').toLowerCase();
+  return {
+    invalidNumber: text.includes('phone number is not valid'),
+    failedToCreate: text.includes('failed to create account'),
+  };
 }`;
 
 const SET_VALUE = `(el, value) => {
@@ -144,8 +155,8 @@ export const openaiService: AutomationService = {
     await sleepStoppable(FORM1_SETTLE_MS, stop);
   },
 
-  async run(ctx) {
-    const { view, password, number, log, stop } = ctx;
+  async run(ctx): Promise<OpenAIOutcome | void> {
+    const { view, password, number, getNumber, log, stop } = ctx;
 
     await view.goto(this.startUrl);
     await waitForStage(view, 'start', stop);
@@ -157,25 +168,57 @@ export const openaiService: AutomationService = {
     await waitForStage(view, 'phone', stop);
     await pause(stop);
 
-    // OpenAI auto-detects the country from the full number, so no picker interaction is needed.
-    const dialPrefix = (number.dialCode || '').trim();
-    const withPlus = dialPrefix && !dialPrefix.startsWith('+') ? `+${dialPrefix}` : dialPrefix;
-    const fullNumber = number.full || (withPlus ? `${withPlus}${number.national}` : number.phone);
-    await view.evaluate<boolean>(FILL_PHONE, { phone: fullNumber });
-    await pause(stop);
-    // Give the input time to parse the country code and reformat the value.
-    await sleepStoppable(800, stop);
-    const entered = await view.evaluate<string>(READ_PHONE);
     const digits = (value: string) => (value || '').replace(/\D/g, '');
-    if (digits(entered) !== digits(fullNumber)) {
-      throw new Error('OpenAI: full phone number was not entered');
-    }
-    await log(`full number entered: ${fullNumber} (country auto-detected by OpenAI)`);
-    if (!await view.evaluate<boolean>(SUBMIT_PHONE)) throw new Error('OpenAI: phone continue button not found');
-    await log(`phone submitted: ${fullNumber}`);
-    await pause(stop);
 
-    await waitForStage(view, 'password', stop);
+    const submitPhone = async (next: NumberInfo, label: string) => {
+      const dialPrefix = (next.dialCode || '').trim();
+      const withPlus = dialPrefix && !dialPrefix.startsWith('+') ? `+${dialPrefix}` : dialPrefix;
+      const fullNumber = next.full || (withPlus ? `${withPlus}${next.national}` : next.phone);
+      await view.evaluate<boolean>(FILL_PHONE, { phone: fullNumber });
+      await pause(stop);
+      // Give the input time to parse the country code and reformat the value.
+      await sleepStoppable(800, stop);
+      const entered = await view.evaluate<string>(READ_PHONE);
+      if (digits(entered) !== digits(fullNumber)) {
+        throw new Error('OpenAI: full phone number was not entered');
+      }
+      await log(`${label}: full number entered: ${fullNumber} (country auto-detected by OpenAI)`);
+      if (!await view.evaluate<boolean>(SUBMIT_PHONE)) throw new Error('OpenAI: phone continue button not found');
+      await log(`${label}: phone submitted: ${fullNumber}`);
+    };
+
+    await submitPhone(number, 'phone');
+
+    // If the phone is rejected, fetch a fresh number and retry until we reach the password form.
+    for (;;) {
+      if (stop()) return;
+      const result = await Promise.race([
+        waitForStage(view, 'password', stop, 20_000).then(() => 'password' as const),
+        (async () => {
+          const deadline = Date.now() + 20_000;
+          while (Date.now() < deadline) {
+            if (stop()) throw new Error('Stopped');
+            const errors = await view.evaluate<{ invalidNumber: boolean; failedToCreate: boolean }>(READ_ERRORS).catch(() => ({
+              invalidNumber: false,
+              failedToCreate: false,
+            }));
+            if (errors.invalidNumber) return 'invalid-number' as const;
+            await sleep(250);
+          }
+          return 'timeout' as const;
+        })(),
+      ]);
+
+      if (result === 'password') break;
+      if (result !== 'invalid-number') throw new Error('OpenAI: password stage not reached');
+
+      await log('phone invalid; fetching a new number');
+      const retry = await getNumber();
+      if (stop()) return;
+      await pause(stop);
+      await submitPhone(retry, 'phone retry');
+    }
+
     await pause(stop);
     await view.evaluate<boolean>(FILL_PASSWORD, { password });
     await pause(stop);
@@ -184,9 +227,31 @@ export const openaiService: AutomationService = {
     }
     if (!await view.evaluate<boolean>(SUBMIT_PASSWORD)) throw new Error('OpenAI: password continue button not found');
     await log('password submitted');
-    // Wait for the "Check your phone" page itself, then stay there without
-    // interacting before the engine returns to the login URL.
-    await waitForStage(view, 'code', stop);
+
+    // After password submission, either the code form appears or account creation fails.
+    const outcome = await Promise.race([
+      waitForStage(view, 'code', stop, 45_000).then(() => 'code' as const),
+      (async () => {
+        const deadline = Date.now() + 45_000;
+        while (Date.now() < deadline) {
+          if (stop()) throw new Error('Stopped');
+          const errors = await view.evaluate<{ invalidNumber: boolean; failedToCreate: boolean }>(READ_ERRORS).catch(() => ({
+            invalidNumber: false,
+            failedToCreate: false,
+          }));
+          if (errors.failedToCreate) return 'failed-to-create-account' as const;
+          await sleep(250);
+        }
+        return 'timeout' as const;
+      })(),
+    ]);
+
+    if (outcome === 'failed-to-create-account') {
+      await log('failed to create account; counting as a completed flow and restarting from form 1');
+      return 'failed-to-create-account';
+    }
+    if (outcome !== 'code') throw new Error('OpenAI: code stage not reached');
+
     await log('code form reached');
     await sleepStoppable(CODE_FORM_WAIT_MS, stop);
     await log(`code form left untouched for ${CODE_FORM_WAIT_MS}ms after loading`);

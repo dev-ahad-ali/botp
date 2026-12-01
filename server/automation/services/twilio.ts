@@ -8,6 +8,8 @@ const pause = () => sleep(400);
 const SIGNUP_CAPTCHA_WAIT_MS = 5_000;
 /** After each phone submission the two-factor page needs a moment to settle. */
 const NUMBER_RETRY_WAIT_MS = 2_000;
+/** Wait before each number submission so the form/CAPTCHA has time to settle. */
+const BEFORE_NUMBER_SUBMIT_MS = 5_000;
 /** Extra numbers tried after the first form-3 submission, before re-authenticating. */
 const FIRST_NUMBER_RETRIES = 3;
 /** Extra numbers tried on form-3 after returning from the login forms. */
@@ -146,6 +148,12 @@ const SUBMIT_PHONE = `() => {
   return false;
 }`;
 
+const READ_PHONE_ERROR = `() => {
+  const text = (document.body?.innerText || '').toLowerCase();
+  if (text.includes('too many attempts')) return 'too-many-attempts';
+  return '';
+}`;
+
 const FILL_LOGIN_EMAIL = `(arg) => {
   const set = ${SET_VALUE};
   const input = document.querySelector('input[name="email_input"]') || document.querySelector('#email');
@@ -227,9 +235,13 @@ export const twilioService: AutomationService = {
         throw new Error(`Twilio: ${label} phone was not entered`);
       }
       await pause();
+      // The phone form can be temperamental; give it a moment before each submission.
+      await sleepStoppable(BEFORE_NUMBER_SUBMIT_MS, stop);
       if (!await view.evaluate<boolean>(SUBMIT_PHONE)) throw new Error(`Twilio: ${label} send SMS button not found`);
       await log(`${label}: phone submitted: ${next.phone}`, { selectedCountry });
     };
+
+    const hasTooManyAttempts = async () => (await view.evaluate<string>(READ_PHONE_ERROR).catch(() => '')) === 'too-many-attempts';
 
     await view.goto(this.startUrl);
     await waitForStage(view, 'signup', stop);
@@ -271,10 +283,16 @@ export const twilioService: AutomationService = {
     await pause();
 
     // Form-3: submit the first number, then try three fresh numbers one at a time.
+    // A "Too many attempts" error means new numbers are pointless, so skip to login.
     await submitNumber(number, 'form-3');
     await sleepStoppable(NUMBER_RETRY_WAIT_MS, stop);
 
-    for (let i = 1; i <= FIRST_NUMBER_RETRIES; i++) {
+    let tooManyAttempts = await hasTooManyAttempts();
+    if (tooManyAttempts) {
+      await log('form-3: too many attempts detected; skipping number retries');
+    }
+
+    for (let i = 1; i <= FIRST_NUMBER_RETRIES && !tooManyAttempts; i++) {
       if (stop()) return;
       await waitForStage(view, 'phone', stop, 15_000);
       const retry = await getNumber();
@@ -282,6 +300,8 @@ export const twilioService: AutomationService = {
       await log(`form-3 retry ${i}/${FIRST_NUMBER_RETRIES}: trying ${retry.phone}`);
       await submitNumber(retry, `form-3 retry ${i}`);
       await sleepStoppable(NUMBER_RETRY_WAIT_MS, stop);
+      tooManyAttempts = await hasTooManyAttempts();
+      if (tooManyAttempts) await log('form-3: too many attempts detected; skipping remaining number retries');
     }
 
     // Re-authenticate with the email and password from form-1.
@@ -316,14 +336,21 @@ export const twilioService: AutomationService = {
     if (stop()) return;
     await pause();
 
-    for (let i = 1; i <= RETURN_NUMBER_RETRIES; i++) {
+    tooManyAttempts = await hasTooManyAttempts();
+    if (tooManyAttempts) {
+      await log('returning form-3: too many attempts detected; skipping number retries');
+    }
+
+    for (let i = 1; i <= RETURN_NUMBER_RETRIES && !tooManyAttempts; i++) {
       if (stop()) return;
       const retry = await getNumber();
       if (stop()) return;
       await log(`returning form-3 retry ${i}/${RETURN_NUMBER_RETRIES}: trying ${retry.phone}`);
       await submitNumber(retry, `returning form-3 retry ${i}`);
       await sleepStoppable(NUMBER_RETRY_WAIT_MS, stop);
-      if (i < RETURN_NUMBER_RETRIES) await waitForStage(view, 'phone', stop, 15_000);
+      tooManyAttempts = await hasTooManyAttempts();
+      if (tooManyAttempts) await log('returning form-3: too many attempts detected; skipping remaining number retries');
+      if (i < RETURN_NUMBER_RETRIES && !tooManyAttempts) await waitForStage(view, 'phone', stop, 15_000);
     }
 
     await log('Twilio flow complete; resetting to signup for a fresh email');

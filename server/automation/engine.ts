@@ -228,7 +228,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
               await log(`browser environment failed: ${message}`);
             }
 
-            await service.run({
+            const outcome = await service.run({
               view,
               email: address,
               password: randomPassword(16),
@@ -262,8 +262,21 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
             });
 
             if (shouldStop) throw new Error('Stopped');
-            await prisma.run.update({ where: { id: run.id }, data: { status: 'success', endedAt: new Date() } });
-            emit({ type: 'run:done', runId: run.id, status: 'success' });
+            const completed = outcome === 'failed-to-create-account' ? 'failed-to-create-account' : 'success';
+            await prisma.run.update({
+              where: { id: run.id },
+              data: {
+                status: completed === 'success' ? 'success' : 'failed',
+                endedAt: new Date(),
+                error: completed === 'failed-to-create-account' ? 'Failed to create account' : null,
+              },
+            });
+            emit({
+              type: 'run:done',
+              runId: run.id,
+              status: completed === 'success' ? 'success' : 'failed',
+              error: completed === 'failed-to-create-account' ? 'Failed to create account' : undefined,
+            });
             emit({ type: 'stage', stage: 'done' });
             if (!shouldStop) {
               try {
