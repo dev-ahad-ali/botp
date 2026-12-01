@@ -1,3 +1,4 @@
+import type { NumberInfo } from '../../numbers/client';
 import type { AutomationService, ServiceView } from '../types';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -5,12 +6,33 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const pause = () => sleep(400);
 /** Stage-1 CAPTCHA needs time to issue its token before the form is submitted. */
 const SIGNUP_CAPTCHA_WAIT_MS = 5_000;
+/** After each phone submission the two-factor page needs a moment to settle. */
+const NUMBER_RETRY_WAIT_MS = 2_000;
+/** Extra numbers tried after the first form-3 submission, before re-authenticating. */
+const FIRST_NUMBER_RETRIES = 3;
+/** Extra numbers tried on form-3 after returning from the login forms. */
+const RETURN_NUMBER_RETRIES = 2;
+/** Login password form needs time for the invisible CAPTCHA to finish. */
+const LOGIN_CAPTCHA_WAIT_MS = 5_000;
+const LOGIN_URL = 'https://auth.twilio.com/login?iss=https%3A%2F%2Flogin.twilio.com%2F';
+
+/** Sleep that aborts quickly so Stop is not delayed by the longer waits. */
+const sleepStoppable = async (ms: number, stop: () => boolean) => {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (stop()) throw new Error('Stopped');
+    await sleep(Math.min(100, deadline - Date.now()));
+  }
+  if (stop()) throw new Error('Stopped');
+};
 
 const AT_STAGE = `(stage) => {
   const heading = (document.querySelector('#form-heading')?.textContent || '').toLowerCase();
   if (stage === 'signup') return !!document.querySelector('#first-name') && !!document.querySelector('#email');
   if (stage === 'email') return heading.includes('verify your email') || !!document.querySelector('[data-testid="verify-btn"]');
   if (stage === 'phone') return heading.includes('two-factor') || !!document.querySelector('#phone-input');
+  if (stage === 'login-email') return !!document.querySelector('#email-next') || (!!document.querySelector('input[name="email_input"]') && !document.querySelector('#first-name'));
+  if (stage === 'login-password') return !!document.querySelector('#password') && !document.querySelector('#first-name') && (!!document.querySelector('#username') || !!document.querySelector('form[data-form-primary]'));
   return false;
 }`;
 
@@ -124,7 +146,47 @@ const SUBMIT_PHONE = `() => {
   return false;
 }`;
 
-export async function waitForStage(view: ServiceView, stage: 'signup' | 'email' | 'phone', stop: () => boolean, timeoutMs = 45_000) {
+const FILL_LOGIN_EMAIL = `(arg) => {
+  const set = ${SET_VALUE};
+  const input = document.querySelector('input[name="email_input"]') || document.querySelector('#email');
+  return set(input, arg.email);
+}`;
+
+const READ_LOGIN_EMAIL = `() => {
+  const input = document.querySelector('input[name="email_input"]') || document.querySelector('#email');
+  return (input?.value || '').trim();
+}`;
+
+const SUBMIT_LOGIN_EMAIL = `() => {
+  const button = document.querySelector('#email-next')
+    || document.querySelector('form button[type="submit"]')
+    || document.querySelector('button[type="submit"]');
+  if (button) { button.click(); return true; }
+  return false;
+}`;
+
+const FILL_LOGIN_PASSWORD = `(arg) => {
+  const set = ${SET_VALUE};
+  const input = document.querySelector('#password') || document.querySelector('input[name="password"]');
+  return set(input, arg.password);
+}`;
+
+const READ_LOGIN_PASSWORD = `() => {
+  const input = document.querySelector('#password') || document.querySelector('input[name="password"]');
+  return (input?.value || '').trim();
+}`;
+
+const SUBMIT_LOGIN_PASSWORD = `() => {
+  const button = document.querySelector('form[data-form-primary] button[type="submit"]')
+    || document.querySelector('button[data-action-button-primary]')
+    || Array.from(document.querySelectorAll('button')).find((b) => /continue/i.test(b.textContent || ''));
+  if (button) { button.click(); return true; }
+  return false;
+}`;
+
+export type TwilioStage = 'signup' | 'email' | 'phone' | 'login-email' | 'login-password';
+
+export async function waitForStage(view: ServiceView, stage: TwilioStage, stop: () => boolean, timeoutMs = 45_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (stop()) throw new Error('Stopped');
@@ -144,8 +206,30 @@ export const twilioService: AutomationService = {
   },
 
   async run(ctx) {
-    const { view, email, password, firstName, lastName, number, getCode, log, stop } = ctx;
+    const { view, email, password, firstName, lastName, number, getNumber, getCode, log, stop } = ctx;
     const fields = { firstName, lastName, email, password };
+
+    /** Selects the country, enters the number on form-3 and submits it. */
+    const submitNumber = async (next: NumberInfo, label: string) => {
+      await view.evaluate<string[]>(COUNTRY_OPTIONS);
+      await pause();
+      const selectedCountry = await view.evaluate<string>(SELECT_COUNTRY, {
+        country: next.country,
+        countryCode: next.countryCode,
+        dialCode: next.dialCode,
+        full: next.full,
+      });
+      await log(`${label}: country selected`, { selectedCountry });
+      await pause();
+      await view.evaluate<boolean>(FILL_PHONE, { phone: next.national });
+      await pause();
+      if ((await view.evaluate<string>(READ_PHONE)) !== next.national) {
+        throw new Error(`Twilio: ${label} phone was not entered`);
+      }
+      await pause();
+      if (!await view.evaluate<boolean>(SUBMIT_PHONE)) throw new Error(`Twilio: ${label} send SMS button not found`);
+      await log(`${label}: phone submitted: ${next.phone}`, { selectedCountry });
+    };
 
     await view.goto(this.startUrl);
     await waitForStage(view, 'signup', stop);
@@ -185,24 +269,64 @@ export const twilioService: AutomationService = {
     await waitForStage(view, 'phone', stop);
     if (stop()) return;
     await pause();
-    await view.evaluate<string[]>(COUNTRY_OPTIONS);
+
+    // Form-3: submit the first number, then try three fresh numbers one at a time.
+    await submitNumber(number, 'form-3');
+    await sleepStoppable(NUMBER_RETRY_WAIT_MS, stop);
+
+    for (let i = 1; i <= FIRST_NUMBER_RETRIES; i++) {
+      if (stop()) return;
+      await waitForStage(view, 'phone', stop, 15_000);
+      const retry = await getNumber();
+      if (stop()) return;
+      await log(`form-3 retry ${i}/${FIRST_NUMBER_RETRIES}: trying ${retry.phone}`);
+      await submitNumber(retry, `form-3 retry ${i}`);
+      await sleepStoppable(NUMBER_RETRY_WAIT_MS, stop);
+    }
+
+    // Re-authenticate with the email and password from form-1.
+    await log('form-3 retries complete; opening Twilio login');
+    await view.goto(LOGIN_URL);
+    await waitForStage(view, 'login-email', stop);
+    if (stop()) return;
     await pause();
-    const selectedCountry = await view.evaluate<string>(SELECT_COUNTRY, {
-      country: number.country,
-      countryCode: number.countryCode,
-      dialCode: number.dialCode,
-      full: number.full,
-    });
-    await log('country selected', { selectedCountry });
+    await view.evaluate<boolean>(FILL_LOGIN_EMAIL, { email });
     await pause();
-    await view.evaluate<boolean>(FILL_PHONE, { phone: number.national });
+    if ((await view.evaluate<string>(READ_LOGIN_EMAIL)) !== email) throw new Error('Twilio: login email was not entered');
     await pause();
-    if ((await view.evaluate<string>(READ_PHONE)) !== number.national) throw new Error('Twilio: phone was not entered');
-    await pause();
-    if (!await view.evaluate<boolean>(SUBMIT_PHONE)) throw new Error('Twilio: send SMS button not found');
-    await log(`phone submitted: ${number.phone}`, { selectedCountry });
+    if (!await view.evaluate<boolean>(SUBMIT_LOGIN_EMAIL)) throw new Error('Twilio: login continue button not found');
+    await log(`login email submitted: ${email}`);
     await pause();
 
+    await waitForStage(view, 'login-password', stop);
+    if (stop()) return;
+    await pause();
+    await log(`login password form reached; waiting ${LOGIN_CAPTCHA_WAIT_MS / 1000}s for CAPTCHA`);
+    await sleepStoppable(LOGIN_CAPTCHA_WAIT_MS, stop);
+    await view.evaluate<boolean>(FILL_LOGIN_PASSWORD, { password });
+    await pause();
+    if ((await view.evaluate<string>(READ_LOGIN_PASSWORD)) !== password) throw new Error('Twilio: login password was not entered');
+    await pause();
+    if (!await view.evaluate<boolean>(SUBMIT_LOGIN_PASSWORD)) throw new Error('Twilio: login password continue button not found');
+    await log('login password submitted');
+    await pause();
+
+    // After logging in, form-3 is shown again: try two more fresh numbers.
+    await waitForStage(view, 'phone', stop, 60_000);
+    if (stop()) return;
+    await pause();
+
+    for (let i = 1; i <= RETURN_NUMBER_RETRIES; i++) {
+      if (stop()) return;
+      const retry = await getNumber();
+      if (stop()) return;
+      await log(`returning form-3 retry ${i}/${RETURN_NUMBER_RETRIES}: trying ${retry.phone}`);
+      await submitNumber(retry, `returning form-3 retry ${i}`);
+      await sleepStoppable(NUMBER_RETRY_WAIT_MS, stop);
+      if (i < RETURN_NUMBER_RETRIES) await waitForStage(view, 'phone', stop, 15_000);
+    }
+
+    await log('Twilio flow complete; resetting to signup for a fresh email');
     if (stop()) return;
   },
 };

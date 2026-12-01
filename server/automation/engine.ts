@@ -173,6 +173,16 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
           lastName: randomLastName(),
           number,
           rangeDisplay: range.display,
+          getNumber: async () => {
+            const retry = await stoppable(getNumber({ url: cfg.number_api_url, headerRaw: cfg.number_api_header, rid: range.prefix }));
+            if (shouldStop) throw new Error('Stopped');
+            await log(`retry phone fetched: ${retry.phone}`, {
+              country: retry.country,
+              countryCode: retry.countryCode,
+              dialCode: retry.dialCode,
+            });
+            return retry;
+          },
           getCode: async () => {
             if (!usesTempMail) throw new Error('This service does not use email verification');
             emit({ type: 'stage', stage: 'email-code' });

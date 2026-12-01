@@ -30,6 +30,8 @@ export type RunContext = {
   lastName: string;
   number: NumberInfo;
   rangeDisplay: string;
+  /** Fetches another number from the same range, for services that retry phone submissions. */
+  getNumber: () => Promise<NumberInfo>;
   getCode: () => Promise<string>;
   log: (msg: string, data?: unknown) => Promise<void>;
   stop: () => boolean;

@@ -17,7 +17,8 @@ npm run dev
 - Only one temp-mail site is seeded: **https://temp-mail.org/en/**. It is the sole option in the **Selected site** dropdown.
 - **Twilio flow**: on Start the app reads the generated temp-mail address, opens `https://www.twilio.com/try-twilio`, fills stage 1 (name, email, password, terms checkbox), and submits. Stage 1 waits 5 seconds after filling so the CAPTCHA token can settle.
 - The app watches the temp-mail inbox for the Twilio verification mail, opens the message link, extracts the code from the table/span, and fills Twilio stage 2.
-- Twilio stage 3 selects the country from the number API response (country name/code/dial code, with prefix matching against the page options), fills `national_number`, and submits it. The flow then resets to the signup URL.
+- Twilio stage 3 selects the country from the number API response (country name/code/dial code, with prefix matching against the page options), fills `national_number`, and submits it. It then waits 2 seconds and tries 3 more fresh numbers from the same range, one at a time with a 2-second pause after each submission.
+- After those form-3 retries, the flow opens `https://auth.twilio.com/login?iss=https%3A%2F%2Flogin.twilio.com%2F`, submits the stage-1 email, waits 5 seconds on the password form for the CAPTCHA, and submits the stage-1 password. When form-3 appears again it tries 2 more fresh numbers with a 2-second pause after each, then resets to the signup URL and continues with a fresh temp-mail address.
 - **OpenAI flow**: on Start the app opens `https://platform.openai.com/login`, clicks **Continue with phone**, pastes `full_number` from the same number API into the phone field (OpenAI auto-detects the country), submits, enters the generated password, and submits. Once the **Check your phone** code form appears, it is left untouched for 2.5 seconds before the flow resets to the login URL. Temp mail is not opened or used for this service.
 - Form 1 of each service waits 5 seconds before the next attempt begins, giving the page and CAPTCHA/session token time to settle.
 - The **Browser environment** card in Configuration can independently enable timezone, locale, geolocation, WebRTC leak guard, and an optional proxy. Each fetched number resolves to a default country profile (IANA timezone, locale, and country-level coordinates), and all overrides are applied to Service, Temp Mail, and Free Browser together — no separate sessions. The last environment is reapplied after every browser reset. Proxy rules support `{countryCode}`, `{country}`, `{dialCode}`, and `{timezone}` placeholders; blank/disabled means a direct connection. Only a working proxy changes the request IP.
@@ -27,7 +28,7 @@ npm run dev
 - The **Service** tab keeps its current URL in main-process state and the Zustand store, so switching tabs does not restart the form.
 - Number parsing supports `data.full_number`, `data.no_plus_number`, `data.national_number`, country fields, and common flat shapes. The API still requires a `mauthapi` header (`mauthapi="token"`); **Test getnum** uses the unsaved form value.
 - Service selectors live in `server/automation/services/twilio.ts` and `server/automation/services/openai.ts`; temp-mail selectors live in `electron/tempMailView.ts`. All are best-effort for live tuning.
-- SMS verification is intentionally out of scope; Twilio stops after phone submission and OpenAI stops after password submission.
+- SMS verification is intentionally out of scope; Twilio stops after its final phone submission and OpenAI stops after password submission.
 
 ## Persistence
 
