@@ -40,6 +40,11 @@ async function main() {
       create: { key: 'openai', name: 'OpenAI', enabled: true },
       update: { name: 'OpenAI', enabled: true },
     }),
+    prisma.service.upsert({
+      where: { key: 'bumrungrad' },
+      create: { key: 'bumrungrad', name: 'Bumrungrad', enabled: true },
+      update: { name: 'Bumrungrad', enabled: true },
+    }),
   ]);
 
   const site = {
