@@ -100,8 +100,13 @@ const SUBMIT = `() => {
   const visible = (el) => !!(el && el.offsetParent !== null && getComputedStyle(el).visibility !== 'hidden');
   const btn = Array.from(document.querySelectorAll('button')).find((b) =>
     visible(b) && /continue/i.test((b.textContent || '').trim()));
-  if (btn && !btn.disabled) { btn.click(); return true; }
-  return false;
+  if (!btn || btn.disabled) return false;
+  // The button is type="submit"; stop the browser's default reload while still
+  // letting the app's own click/submit handlers run and advance to the next page.
+  const form = btn.form || btn.closest('form');
+  if (form) form.addEventListener('submit', (event) => event.preventDefault(), { once: true });
+  btn.click();
+  return true;
 }`;
 
 type CountrySelection = { ok: boolean; value?: string; label?: string; reason?: string };
@@ -198,7 +203,7 @@ export const topgolfService: AutomationService = {
     if (!submitted) throw new Error('Topgolf: Continue button not found or disabled');
     await log('form submitted');
 
-    await waitForStage(view, 'next', stop, 30_000).catch(() => undefined);
+    await waitForStage(view, 'next', stop, 30_000);
     if (stop()) return;
     await log('next page reached; waiting 5s');
     await sleepStoppable(STEP_WAIT_MS, stop);
