@@ -79,10 +79,15 @@ export const deleteRange = async (id: number) => {
 
     // Keep saved selections valid so the engine never rotates over a deleted id.
     const settings = await tx.setting.findMany({
-      where: { key: { in: ['selected_range_ids', 'selected_range_id'] } },
+      where: {
+        OR: [
+          { key: { in: ['selected_range_ids', 'selected_range_id'] } },
+          { key: { startsWith: 'service_ranges_' } },
+        ],
+      },
     });
     for (const setting of settings) {
-      if (setting.key === 'selected_range_ids') {
+      if (setting.key === 'selected_range_ids' || setting.key.startsWith('service_ranges_')) {
         const remaining = parseIds(setting.value).filter((selected) => selected !== id);
         await tx.setting.update({ where: { key: setting.key }, data: { value: remaining.join(',') } });
       } else if (Number(setting.value) === id) {

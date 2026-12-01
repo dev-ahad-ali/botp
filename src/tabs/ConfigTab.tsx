@@ -13,6 +13,8 @@ export default function ConfigTab({ onOpenSite }: Props) {
   const [newRange, setNewRange] = useState('');
   const [newCountry, setNewCountry] = useState('');
   const [rangeSearch, setRangeSearch] = useState('');
+  const [activeRangeService, setActiveRangeService] = useState('');
+  const [showSelectedOnly, setShowSelectedOnly] = useState(false);
   const [message, setMessage] = useState('');
 
   const load = async () => {
@@ -23,6 +25,14 @@ export default function ConfigTab({ onOpenSite }: Props) {
     setProviders(p.filter((x) => x.url));
     setRanges(r.filter((x) => x.enabled));
     setServices(s);
+    setActiveRangeService((prev) => {
+      if (prev && s.some((service) => service.key === prev)) return prev;
+      const selected = (config.selected_services ?? config.selected_service ?? '')
+        .split(',')
+        .map((value) => value.trim())
+        .filter((key) => s.some((service) => service.key === key));
+      return selected[0] || s[0]?.key || '';
+    });
   };
 
   useEffect(() => { void load().catch((e) => setMessage(String(e))); }, []);
@@ -31,34 +41,82 @@ export default function ConfigTab({ onOpenSite }: Props) {
   const isOn = (key: string) => ['1', 'true', 'yes', 'on'].includes((draft[key] ?? '').trim().toLowerCase());
   const setOn = (key: string, enabled: boolean) => set(key, enabled ? '1' : '0');
 
-  const selectedRangeIds = (draft.selected_range_ids ?? draft.selected_range_id ?? '')
+  const serviceKeys = services.map((service) => service.key);
+  const selectedServiceKeys = (draft.selected_services ?? draft.selected_service ?? '')
     .split(',')
-    .map((value) => Number(value.trim()))
-    .filter((id) => Number.isFinite(id) && id > 0);
+    .map((value) => value.trim())
+    .filter((key) => serviceKeys.includes(key));
 
-  const setSelectedRangeIds = (ids: number[]) => {
-    set('selected_range_ids', ids.join(','));
-    // Keep the legacy single-range setting in sync for smoke tests and older installs.
-    set('selected_range_id', ids[0] ? String(ids[0]) : '');
+  const rangeSettingKey = (serviceKey: string) => `service_ranges_${serviceKey}`;
+  const parseRangeIds = (value?: string) =>
+    (value ?? '')
+      .split(',')
+      .map((part) => Number(part.trim()))
+      .filter((id) => Number.isFinite(id) && id > 0);
+
+  const rangeIdsFor = (serviceKey: string) => {
+    const explicit = draft[rangeSettingKey(serviceKey)];
+    // A missing per-service key inherits the old global selection, matching the engine.
+    const raw = explicit !== undefined
+      ? explicit
+      : (draft.selected_range_ids ?? draft.selected_range_id ?? '');
+    return parseRangeIds(raw);
   };
 
-  const toggleRange = (id: number) => {
-    const next = selectedRangeIds.includes(id)
-      ? selectedRangeIds.filter((selected) => selected !== id)
-      : [...selectedRangeIds, id];
-    setSelectedRangeIds(next);
+  const setRangeIdsFor = (serviceKey: string, ids: number[]) => {
+    set(rangeSettingKey(serviceKey), ids.join(','));
+    // Keep the legacy single-service settings in sync for smoke tests and older installs.
+    if (serviceKey === selectedServiceKeys[0]) {
+      set('selected_range_ids', ids.join(','));
+      set('selected_range_id', ids[0] ? String(ids[0]) : '');
+    }
   };
+
+  const toggleRange = (serviceKey: string, id: number) => {
+    const ids = rangeIdsFor(serviceKey);
+    setRangeIdsFor(serviceKey, ids.includes(id)
+      ? ids.filter((selected) => selected !== id)
+      : [...ids, id]);
+  };
+
+  const toggleService = (key: string) => {
+    const next = selectedServiceKeys.includes(key)
+      ? selectedServiceKeys.filter((selected) => selected !== key)
+      : [...selectedServiceKeys, key];
+    set('selected_services', next.join(','));
+    set('selected_service', next[0] ?? '');
+    if (!next.includes(activeRangeService)) {
+      setActiveRangeService(next[0] ?? services[0]?.key ?? '');
+    }
+  };
+
+  const activeRangeIds = activeRangeService ? rangeIdsFor(activeRangeService) : [];
+  const activeServiceName = services.find((service) => service.key === activeRangeService)?.name ?? 'this service';
 
   const query = rangeSearch.trim().toLowerCase();
+  const scopedRanges = showSelectedOnly
+    ? ranges.filter((range) => activeRangeIds.includes(range.id))
+    : ranges;
   const visibleRanges = query
-    ? ranges.filter((range) =>
+    ? scopedRanges.filter((range) =>
       range.display.toLowerCase().includes(query)
       || (range.country || '').toLowerCase().includes(query))
-    : ranges;
+    : scopedRanges;
 
   const save = async () => {
     try {
-      await Promise.all(Object.entries(draft).map(([key, value]) => api.config.set(key, value)));
+      const toSave: Record<string, string> = {
+        ...draft,
+        selected_services: selectedServiceKeys.join(','),
+        selected_service: selectedServiceKeys[0] ?? '',
+      };
+      // Materialize inherited range selections so every service keeps its own assignment.
+      for (const key of serviceKeys) {
+        const settingKey = rangeSettingKey(key);
+        if (toSave[settingKey] === undefined) toSave[settingKey] = rangeIdsFor(key).join(',');
+      }
+      await Promise.all(Object.entries(toSave).map(([key, value]) => api.config.set(key, value)));
+      setDraft(toSave);
       setMessage('Settings saved');
     } catch (e) { setMessage(String(e)); }
   };
@@ -76,6 +134,11 @@ export default function ConfigTab({ onOpenSite }: Props) {
     } catch (e) { setMessage(String(e)); }
   };
 
+  const refreshRanges = async () => {
+    const list = await api.ranges.list();
+    setRanges(list.filter((x) => x.enabled));
+  };
+
   const addRange = async () => {
     const display = newRange.trim().toUpperCase();
     if (!display) { setMessage('Enter a range first'); return; }
@@ -83,7 +146,7 @@ export default function ConfigTab({ onOpenSite }: Props) {
       const range = await api.ranges.add({ display, country: newCountry.trim() });
       setNewRange('');
       setNewCountry('');
-      await load();
+      await refreshRanges();
       setMessage(`Added range ${range.display}${range.country ? ` — ${range.country}` : ''}`);
     } catch (e) { setMessage(String(e)); }
   };
@@ -91,7 +154,18 @@ export default function ConfigTab({ onOpenSite }: Props) {
   const deleteRange = async (range: Range) => {
     try {
       await api.ranges.delete(range.id);
-      await load();
+      await refreshRanges();
+      // Keep unsaved per-service assignments in the draft, just drop the deleted id.
+      setDraft((current) => {
+        const next = { ...current };
+        for (const key of Object.keys(next)) {
+          if (key === 'selected_range_ids' || key.startsWith('service_ranges_')) {
+            next[key] = parseRangeIds(next[key]).filter((id) => id !== range.id).join(',');
+          }
+        }
+        if (Number(next.selected_range_id) === range.id) next.selected_range_id = '';
+        return next;
+      });
       setMessage(`Deleted range ${range.display}`);
     } catch (e) { setMessage(String(e)); }
   };
@@ -107,14 +181,27 @@ export default function ConfigTab({ onOpenSite }: Props) {
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <Card title="Target service">
-          <Field label="Service">
-            <Select
-              value={draft.selected_service ?? 'twilio'}
-              onChange={(e) => set('selected_service', e.target.value)}
-              options={services.map((s) => ({ value: s.key, label: s.name }))}
-            />
-          </Field>
+        <Card title="Target services">
+          <div className="mb-1 text-xs text-muted-foreground">Services to run</div>
+          <div className="space-y-1">
+            {services.length === 0 && (
+              <p className="text-xs text-muted-foreground">No services configured.</p>
+            )}
+            {services.map((service) => (
+              <label key={service.key} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-accent/40">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4"
+                  checked={selectedServiceKeys.includes(service.key)}
+                  onChange={() => toggleService(service.key)}
+                />
+                <span className="font-medium">{service.name}</span>
+              </label>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Selected services run in order, 5 rounds each. A browser reset happens between services, then the cycle repeats until stopped.
+          </p>
         </Card>
 
         <Card title="Temp mail website">
@@ -155,18 +242,53 @@ export default function ConfigTab({ onOpenSite }: Props) {
           </Field>
         </Card>
 
-        <Card title="Range">
-          <div className="mb-1 text-xs text-muted-foreground">Ranges to rotate</div>
+        <Card title="Range assignment">
+          <div className="mb-1 text-xs text-muted-foreground">Ranges per service</div>
+          <div className="mb-3 flex flex-wrap gap-1">
+            {services.map((service) => {
+              const count = rangeIdsFor(service.key).length;
+              const active = service.key === activeRangeService;
+              return (
+                <button
+                  key={service.key}
+                  type="button"
+                  onClick={() => setActiveRangeService(service.key)}
+                  className={`rounded-md border px-2 py-1 text-xs ${
+                    active
+                      ? 'border-primary bg-accent text-foreground'
+                      : 'border-border text-muted-foreground hover:bg-accent/40'
+                  }`}
+                >
+                  {service.name} {count ? `(${count})` : '(all)'}
+                </button>
+              );
+            })}
+            {services.length === 0 && (
+              <span className="text-xs text-muted-foreground">No services configured.</span>
+            )}
+          </div>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="h-4 w-4"
-                checked={selectedRangeIds.length === 0}
-                onChange={() => setSelectedRangeIds([])}
-              />
-              Rotate all
-            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4"
+                  checked={activeRangeIds.length === 0}
+                  disabled={!activeRangeService}
+                  onChange={() => { if (activeRangeService) setRangeIdsFor(activeRangeService, []); }}
+                />
+                Rotate all
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4"
+                  checked={showSelectedOnly}
+                  onChange={(e) => setShowSelectedOnly(e.target.checked)}
+                />
+                Show selected only
+              </label>
+            </div>
             <Input
               type="search"
               value={rangeSearch}
@@ -181,7 +303,13 @@ export default function ConfigTab({ onOpenSite }: Props) {
               <p className="px-1 py-1 text-xs text-muted-foreground">No ranges configured.</p>
             )}
             {ranges.length > 0 && visibleRanges.length === 0 && (
-              <p className="px-1 py-1 text-xs text-muted-foreground">No ranges match “{rangeSearch.trim()}”.</p>
+              <p className="px-1 py-1 text-xs text-muted-foreground">
+                {showSelectedOnly && activeRangeIds.length === 0
+                  ? <>No ranges selected for {activeServiceName}. Turn off “Show selected only” to pick ranges.</>
+                  : query
+                    ? <>No ranges match “{rangeSearch.trim()}”.</>
+                    : <>No ranges selected for {activeServiceName}.</>}
+              </p>
             )}
             {visibleRanges.map((r) => (
               <div key={r.id} className="flex items-center gap-2 rounded px-1 py-0.5 text-sm hover:bg-accent/40">
@@ -189,8 +317,9 @@ export default function ConfigTab({ onOpenSite }: Props) {
                   <input
                     type="checkbox"
                     className="h-4 w-4"
-                    checked={selectedRangeIds.includes(r.id)}
-                    onChange={() => toggleRange(r.id)}
+                    checked={activeRangeIds.includes(r.id)}
+                    disabled={!activeRangeService}
+                    onChange={() => { if (activeRangeService) toggleRange(activeRangeService, r.id); }}
                   />
                   <span className="font-medium">{r.display}</span>
                   {r.country && (
@@ -213,7 +342,8 @@ export default function ConfigTab({ onOpenSite }: Props) {
             ))}
           </div>
           <p className="mt-2 text-xs text-muted-foreground">
-            Select several ranges to loop through only those. Leave none selected to rotate through all.
+            Each service rotates only through the ranges checked for it. Leave all unchecked to use every enabled range.
+            Use “Show selected only” to hide the rest while reviewing.
           </p>
           <div className="mt-3 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2">
             <Input

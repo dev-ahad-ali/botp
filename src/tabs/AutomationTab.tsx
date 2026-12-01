@@ -3,7 +3,7 @@ import { Badge, Button, Card } from '../components/ui';
 import { api, type AutomationEvent, type RunRow } from '../lib/ipc';
 import { useAppStore } from '../store/appStore';
 
-type Current = { range?: string; pkg?: string; phone?: string; email?: string };
+type Current = { service?: string; range?: string; pkg?: string; phone?: string; email?: string };
 
 export default function AutomationTab() {
   const running = useAppStore((s) => s.running);
@@ -29,7 +29,7 @@ export default function AutomationTab() {
     const off = api.automation.onEvent((e: AutomationEvent) => {
       if (e.type === 'log') setLogs((l) => [...l.slice(-199), e.message]);
       if (e.type === 'run:start') {
-        setCurrent({ range: e.range, pkg: e.pkg });
+        setCurrent({ service: e.service, range: e.range, pkg: e.pkg });
         setAttempt((n) => n + 1);
       }
       if (e.type === 'run:info') {
@@ -58,6 +58,7 @@ export default function AutomationTab() {
       <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
         <Card title="Current run">
           <dl className="space-y-2 text-sm">
+            <div><dt className="text-muted-foreground">Service</dt><dd>{current?.service ?? '—'}</dd></div>
             <div><dt className="text-muted-foreground">Range</dt><dd>{current?.range ?? '—'}</dd></div>
             <div><dt className="text-muted-foreground">Adapter</dt><dd>{current?.pkg ?? '—'}</dd></div>
             <div><dt className="text-muted-foreground">Phone</dt><dd>{current?.phone ?? '—'}</dd></div>

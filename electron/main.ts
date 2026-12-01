@@ -16,7 +16,13 @@ let win: BrowserWindow | null = null;
 
 async function selectedService() {
   const [cfg, services] = await Promise.all([getConfig(), dbOps.listServices()]);
-  const key = cfg.selected_service || services[0]?.key;
+  const selectedKeys = (cfg.selected_services ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const key = selectedKeys.find((candidate) => services.some((s) => s.key === candidate))
+    || cfg.selected_service
+    || services[0]?.key;
   const service = services.find((s) => s.key === key) ?? services[0];
   if (!service) throw new Error('No services configured');
   // Always use the adapter's entry URL. A URL left over from a finished signup must never

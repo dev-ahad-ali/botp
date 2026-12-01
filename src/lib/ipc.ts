@@ -32,7 +32,7 @@ export type AutomationEvent =
   | { type: 'stage'; stage: 'idle' | 'signup' | 'email-code' | 'phone' | 'done' }
   | { type: 'focus'; tab: 'service' | 'tempsite' }
   | { type: 'log'; runId: number; message: string; data?: unknown }
-  | { type: 'run:start'; runId: number; range: string; pkg: string }
+  | { type: 'run:start'; runId: number; service: string; range: string; pkg: string }
   | { type: 'run:info'; runId: number; phone?: string; email?: string; range?: string }
   | { type: 'run:done'; runId: number; status: 'success' | 'failed' | 'stopped'; error?: string }
   | TempMailEvent;
