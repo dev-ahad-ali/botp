@@ -99,7 +99,7 @@ async function waitForStage(view: ServiceView, stage: 'phone' | 'next', stop: ()
 export const topgolfService: AutomationService = {
   key: 'topgolf',
   name: 'Topgolf',
-  startUrl: 'https://auth-foundation.dev1.tee.topgolf.com/journeys/8THLk6YtvS4JDbcLHAW5KjmCNsPgBPH-bakLBUrn0tM',
+  startUrl: 'https://mobile.dev1.tee.topgolf.com/',
   usesTempMail: false,
 
   async waitForStart(view, stop, timeoutMs) {
