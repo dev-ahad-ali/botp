@@ -50,6 +50,11 @@ async function main() {
       create: { key: 'topgolf', name: 'Topgolf', enabled: true },
       update: { name: 'Topgolf', enabled: true },
     }),
+    prisma.service.upsert({
+      where: { key: 'facebook' },
+      create: { key: 'facebook', name: 'Facebook', enabled: true },
+      update: { name: 'Facebook', enabled: true },
+    }),
   ]);
 
   const site = {

@@ -1,4 +1,5 @@
 import { bumrungradService } from './services/bumrungrad';
+import { facebookService } from './services/facebook';
 import { openaiService } from './services/openai';
 import { topgolfService } from './services/topgolf';
 import { twilioService } from './services/twilio';
@@ -9,4 +10,5 @@ export const SERVICES: Record<string, AutomationService> = {
   openai: openaiService,
   bumrungrad: bumrungradService,
   topgolf: topgolfService,
+  facebook: facebookService,
 };

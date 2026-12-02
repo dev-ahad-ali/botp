@@ -56,6 +56,14 @@ async function resetService(service: AutomationService, view: ServiceView) {
   await service.waitForStart?.(view, () => shouldStop, 30_000);
 }
 
+/** Destroys and recreates the embedded browser session, then waits for the stage-1 form. */
+async function resetBrowserForRound(service: AutomationService, view: ServiceView) {
+  await stoppable(resetBrowserViews());
+  await wait(400);
+  if (shouldStop) throw new Error('Stopped');
+  await service.waitForStart?.(view, () => shouldStop, 30_000);
+}
+
 export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
   if (running) return;
   running = true;
@@ -136,8 +144,12 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
           url: () => serviceView.getUrl(),
         };
 
-        // Start this service batch from a clean form for the adapter being switched in.
-        await resetService(service, view);
+        // Start this service batch from a clean form (or fresh session for per-round reset services).
+        if (service.resetBrowserPerRound && attempt === 0) {
+          await resetBrowserForRound(service, view);
+        } else {
+          await resetService(service, view);
+        }
         if (shouldStop) break;
 
         // Only open temp mail for services that use it. A browser reset created a new
@@ -278,10 +290,15 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
               error: completed === 'failed-to-create-account' ? 'Failed to create account' : undefined,
             });
             emit({ type: 'stage', stage: 'done' });
-            if (!shouldStop) {
+            if (!shouldStop && !(service.resetBrowserPerRound && round === SERVICE_BATCH_SIZE - 1)) {
               try {
-                await resetService(service, view);
-                await log('service reset to signup form');
+                if (service.resetBrowserPerRound) {
+                  await resetBrowserForRound(service, view);
+                  await log('browser reset to signup form');
+                } else {
+                  await resetService(service, view);
+                  await log('service reset to signup form');
+                }
                 await wait(500);
               } catch (err) {
                 if (shouldStop) break;
@@ -297,6 +314,17 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
               data: { status, endedAt: new Date(), error: message },
             });
             emit({ type: 'run:done', runId: run.id, status, error: message });
+            if (!shouldStop && service.resetBrowserPerRound && round < SERVICE_BATCH_SIZE - 1) {
+              try {
+                await resetBrowserForRound(service, view);
+                await log('browser reset after failed round');
+                await wait(500);
+              } catch (resetErr) {
+                if (shouldStop) break;
+                const resetMessage = resetErr instanceof Error ? resetErr.message : String(resetErr);
+                await log(`browser reset failed: ${resetMessage}`);
+              }
+            }
           }
         }
 
