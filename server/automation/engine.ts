@@ -8,7 +8,7 @@ import * as tempMail from '../tempMail/session';
 import { applyBrowserEnvironment } from '../../electron/browserEnvironment';
 import { resetBrowserViews } from '../../electron/browserReset';
 import * as serviceView from '../../electron/serviceView';
-import { buildBrowserEnvironment } from './environment';
+import { buildBrowserEnvironment, newProxySession } from './environment';
 import { SERVICES } from './registry';
 import type { AutomationEvent, AutomationService, ServiceView } from './types';
 
@@ -168,6 +168,10 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
         for (let round = 0; round < SERVICE_BATCH_SIZE; round++) {
           if (shouldStop) break;
 
+          // One sticky proxy session per automation round. The session ID is injected
+          // into {session} placeholders in browser_proxy_rules by buildBrowserEnvironment.
+          const proxySession = newProxySession();
+
           const index = rangeIndex.get(service.key) ?? 0;
           const range = rotation[index % rotation.length];
           rangeIndex.set(service.key, index + 1);
@@ -223,15 +227,17 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
 
             // Apply the number's country environment to all embedded views before the
             // service form is submitted. Missing flags clear any previous overrides.
-            const { environment, profile } = buildBrowserEnvironment(cfg, number);
+            const { environment, profile } = buildBrowserEnvironment(cfg, number, proxySession);
             try {
               await stoppable(applyBrowserEnvironment(environment));
+              const activeSessionId = environment.proxyCredentials?.password.match(/_session-([A-Za-z0-9]{6,10})/i)?.[1] ?? null;
               await log('browser environment applied', {
                 country: number.country || profile?.name || null,
                 timezone: environment.timezoneId || null,
                 locale: environment.locale || null,
                 geolocation: environment.geolocation ? 'set' : null,
                 proxy: environment.proxyRules ? 'configured' : null,
+                proxySession: activeSessionId,
                 webrtcGuard: environment.webrtcGuard ? 'enabled' : null,
               });
             } catch (err) {
