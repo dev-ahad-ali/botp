@@ -1,10 +1,11 @@
-import type { Session, WebContents } from 'electron';
+import { app, type Session, type WebContents } from 'electron';
 
 export type BrowserEnvironment = {
   timezoneId?: string;
   locale?: string;
   geolocation?: { latitude: number; longitude: number };
   proxyRules?: string;
+  proxyCredentials?: { username: string; password: string };
   webrtcGuard?: boolean;
 };
 
@@ -19,19 +20,21 @@ const views = new Set<WebContents>();
 const attachedDebugger = new WeakSet<WebContents>();
 const configuredSessions = new WeakSet<Session>();
 const proxyState = new Map<Session, string>();
+const proxyCredentialsBySession = new WeakMap<Session, { username: string; password: string }>();
 
 let current: BrowserEnvironment = {};
+let proxyLoginConfigured = false;
 
 const warn = (message: string, error?: unknown) => {
   const detail = error instanceof Error ? error.message : error ? String(error) : '';
   console.warn(`[browser-env] ${message}${detail ? `: ${detail}` : ''}`);
 };
 
-async function send(wc: WebContents, method: string, params: Record<string, unknown>) {
+async function send(wc: WebContents, method: string, params: Record<string, unknown>, warnOnError = true) {
   try {
     await wc.debugger.sendCommand(method, params);
   } catch (error) {
-    warn(`${method} failed`, error);
+    if (warnOnError) warn(`${method} failed`, error);
   }
 }
 
@@ -47,18 +50,15 @@ async function applyToWebContents(wc: WebContents, env: BrowserEnvironment) {
     return;
   }
 
-  if (env.timezoneId) {
-    await send(wc, 'Emulation.setTimezoneOverride', { timezoneId: env.timezoneId });
-  } else {
-    await send(wc, 'Emulation.clearTimezoneOverride', {});
-  }
+  // Some CDP commands are not available on all Electron/Chromium versions or
+  // require specific parameters. Use supported fallbacks and only warn for real failures.
+  await send(wc, 'Emulation.setTimezoneOverride', { timezoneId: env.timezoneId || '' });
 
+  await send(wc, 'Emulation.setLocaleOverride', { locale: env.locale || '' });
   if (env.locale) {
-    await send(wc, 'Emulation.setLocaleOverride', { locale: env.locale });
-    await send(wc, 'Network.setUserAgentOverride', { acceptLanguage: env.locale });
+    await send(wc, 'Network.setUserAgentOverride', { userAgent: wc.getUserAgent(), acceptLanguage: env.locale });
   } else {
-    await send(wc, 'Emulation.setLocaleOverride', { locale: '' });
-    await send(wc, 'Network.setUserAgentOverride', { acceptLanguage: '' });
+    await send(wc, 'Network.setUserAgentOverride', { userAgent: wc.getUserAgent() });
   }
 
   if (env.geolocation) {
@@ -71,8 +71,24 @@ async function applyToWebContents(wc: WebContents, env: BrowserEnvironment) {
     await send(wc, 'Emulation.clearGeolocationOverride', {});
   }
 
-  await send(wc, 'Network.setWebRTCIPHandlingPolicy', {
+  // Best-effort only; many Chromium builds do not expose this CDP command.
+  await send(wc, 'Browser.setWebRTCIPHandlingPolicy', {
     policy: env.webrtcGuard ? 'disable_non_proxied_udp' : 'default',
+  }, false);
+}
+
+function configureProxyAuth() {
+  if (proxyLoginConfigured) return;
+  proxyLoginConfigured = true;
+  // Chromium cannot parse proxy credentials embedded in proxyRules for all proxy
+  // types. Handle them via the app-level login event so socks5/http auth works.
+  app.on('login', (event, webContents, _details, authInfo, callback) => {
+    if (!authInfo.isProxy) return;
+    const session = webContents?.session;
+    const creds = (session && proxyCredentialsBySession.get(session)) || current.proxyCredentials;
+    if (!creds) return;
+    event.preventDefault();
+    callback(creds.username, creds.password);
   });
 }
 
@@ -91,17 +107,24 @@ function configurePermissions(session: Session) {
 }
 
 async function applyToSession(session: Session, env: BrowserEnvironment) {
+  configureProxyAuth();
   configurePermissions(session);
+  if (env.proxyCredentials) proxyCredentialsBySession.set(session, env.proxyCredentials);
+  else proxyCredentialsBySession.delete(session);
 
   const wanted = env.proxyRules || '';
-  if (proxyState.get(session) === wanted) return;
+  const credsKey = env.proxyCredentials ? `${env.proxyCredentials.username}:${env.proxyCredentials.password}` : '';
+  const stateKey = `${wanted}\n${credsKey}`;
+  if (proxyState.get(session) === stateKey) return;
   try {
     if (wanted) {
       await session.setProxy({ mode: 'fixed_servers', proxyRules: wanted });
     } else {
       await session.setProxy({ mode: 'direct' });
     }
-    proxyState.set(session, wanted);
+    // Drop pooled sockets that may still use the previous proxy/config.
+    await session.closeAllConnections().catch(() => undefined);
+    proxyState.set(session, stateKey);
   } catch (error) {
     warn('proxy configuration failed', error);
   }
@@ -136,4 +159,20 @@ export async function applyBrowserEnvironment(env: BrowserEnvironment) {
 /** Reapplies the last environment after a browser reset creates new views/sessions. */
 export async function reapplyBrowserEnvironment() {
   await applyBrowserEnvironment(current);
+}
+
+export async function getProxyStatus() {
+  const contents = [...views].filter((wc) => !wc.isDestroyed());
+  const session = contents[0]?.session;
+  const resolved = session
+    ? await session.resolveProxy('https://ip.decodo.com/json').catch((e) => (e instanceof Error ? e.message : String(e)))
+    : null;
+  return {
+    proxyRules: current.proxyRules || null,
+    proxyConfigured: !!current.proxyRules,
+    hasCredentials: !!current.proxyCredentials,
+    webrtcGuard: !!current.webrtcGuard,
+    viewCount: contents.length,
+    resolvedProxy: resolved,
+  };
 }

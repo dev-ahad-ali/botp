@@ -72,7 +72,11 @@ const api: Api = {
       return () => ipcRenderer.removeListener('automation:event', listener);
     },
   },
-  browser: { reset: () => ipcRenderer.invoke('browser:reset') },
+  browser: {
+    reset: () => ipcRenderer.invoke('browser:reset'),
+    applyEnvironment: () => ipcRenderer.invoke('browser:applyEnvironment'),
+    testProxy: () => ipcRenderer.invoke('browser:testProxy'),
+  },
   freeBrowser: {
     attach: (url, top) => ipcRenderer.invoke('freeBrowser:attach', url, top),
     setTop: (top) => ipcRenderer.invoke('freeBrowser:setTop', top),

@@ -8,6 +8,8 @@ import * as dbOps from '../server/dbOps';
 import { prisma } from '../server/db';
 import { getNumber } from '../server/numbers/client';
 import { resetBrowserViews } from './browserReset';
+import { applyBrowserEnvironment, getProxyStatus } from './browserEnvironment';
+import { buildBrowserEnvironment } from '../server/automation/environment';
 import * as freeBrowser from './freeBrowserView';
 import * as serviceView from './serviceView';
 import * as tempView from './tempMailView';
@@ -68,7 +70,15 @@ function createWindow() {
 
 function registerIpc() {
   ipcMain.handle('config:get', () => getConfig());
-  ipcMain.handle('config:set', (_e, key: string, value: string) => setConfig(key, value));
+  ipcMain.handle('config:set', async (_e, key: string, value: string) => {
+    const row = await setConfig(key, value);
+    if (key.startsWith('browser_')) {
+      const cfg = await getConfig();
+      const { environment } = buildBrowserEnvironment(cfg, null);
+      await applyBrowserEnvironment(environment).catch(() => undefined);
+    }
+    return row;
+  });
 
   ipcMain.handle('providers:list', () => dbOps.listProviders());
   ipcMain.handle('providers:add', (_e, p: Parameters<typeof dbOps.addProvider>[0]) => dbOps.addProvider(p));
@@ -155,6 +165,32 @@ function registerIpc() {
     await resetBrowserViews();
   });
 
+  ipcMain.handle('browser:applyEnvironment', async () => {
+    const cfg = await getConfig();
+    const { environment } = buildBrowserEnvironment(cfg, null);
+    await applyBrowserEnvironment(environment);
+    return {
+      proxyRules: environment.proxyRules || null,
+      proxyConfigured: !!environment.proxyRules,
+      webrtcGuard: !!environment.webrtcGuard,
+    };
+  });
+
+  ipcMain.handle('browser:testProxy', async () => {
+    const cfg = await getConfig();
+    const { environment } = buildBrowserEnvironment(cfg, null);
+    await applyBrowserEnvironment(environment);
+    const url = 'https://api.ipify.org?format=json';
+    await freeBrowser.attach(url);
+    const status = await getProxyStatus();
+    return {
+      url,
+      proxyRules: environment.proxyRules || null,
+      proxyConfigured: !!environment.proxyRules,
+      resolvedProxy: status.resolvedProxy,
+    };
+  });
+
   ipcMain.handle('freeBrowser:attach', (_e, url: string, top?: number) => freeBrowser.attach(url, top));
   ipcMain.handle('freeBrowser:setTop', (_e, top: number) => freeBrowser.setTop(top));
   ipcMain.handle('freeBrowser:navigate', (_e, url: string) => freeBrowser.navigate(url));
@@ -164,9 +200,16 @@ function registerIpc() {
   ipcMain.handle('freeBrowser:reload', () => freeBrowser.reload());
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   registerIpc();
   createWindow();
+  try {
+    const cfg = await getConfig();
+    const { environment } = buildBrowserEnvironment(cfg, null);
+    await applyBrowserEnvironment(environment);
+  } catch (error) {
+    console.warn('[browser-env] startup apply failed', error);
+  }
 });
 
 app.on('window-all-closed', () => {

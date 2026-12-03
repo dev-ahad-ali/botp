@@ -434,12 +434,16 @@ export default function ConfigTab({ onOpenSite }: Props) {
             <Input
               value={draft.browser_proxy_rules ?? ''}
               onChange={(e) => set('browser_proxy_rules', e.target.value)}
-              placeholder="http=user:pass@host:port; https=host:port"
+              placeholder="http://user:pass@host:port or http://host:port:user:pass"
             />
             <p className="mt-1 text-xs text-muted-foreground">
-              Plain URLs such as <code>socks5://host:port</code> are accepted too. Placeholders:{' '}
-              <code>{'{countryCode}'}</code>, <code>{'{country}'}</code>, <code>{'{dialCode}'}</code>, <code>{'{timezone}'}</code>.
-              Leave blank for a direct connection.
+              For Evomi sticky sessions use{' '}
+              <code>http://core-residential.evomi.com:1000:user:pass_session-{'{session}'}_lifetime-5</code>.{' '}
+              <code>{'{session}'}</code> becomes a new 10-character ID each round. Use{' '}
+              <code>{'{countryCode}'}</code> for dynamic country or omit country and the app appends{' '}
+              <code>_country-XX</code> from the number. Electron/Chromium cannot authenticate SOCKS5 proxies, so use
+              an HTTP/HTTPS port. Other placeholders: <code>{'{country}'}</code>, <code>{'{dialCode}'}</code>,{' '}
+              <code>{'{timezone}'}</code>.
             </p>
           </Field>
           <p className="mt-2 text-xs text-muted-foreground">
@@ -461,7 +465,14 @@ export default function ConfigTab({ onOpenSite }: Props) {
             }).then((r) => setMessage(`Number: ${r.phone} (${r.range})`)).catch((e) => setMessage(String(e)))}>
               Test getnum
             </Button>
-            <span className="text-xs text-muted-foreground">Test getnum uses the values currently in the form — no need to save first.</span>
+            <Button variant="outline" onClick={() => void api.browser.testProxy()
+              .then((r) => setMessage(r.proxyConfigured
+                ? `Proxy test opened in Free Browser (${r.url}). Rules: ${r.proxyRules}${r.resolvedProxy ? ` Resolved: ${r.resolvedProxy}` : ''}`
+                : `Proxy not configured; opened ${r.url} directly`))
+              .catch((e) => setMessage(String(e)))}>
+              Test proxy in Free Browser
+            </Button>
+            <span className="text-xs text-muted-foreground">Save settings first. Test proxy opens an IP-check page in Free Browser and reports configured rules.</span>
           </div>
         </Card>
       </div>

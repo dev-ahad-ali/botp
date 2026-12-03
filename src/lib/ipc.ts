@@ -94,7 +94,11 @@ export type Api = {
     stop: () => Promise<void>;
     onEvent: (cb: (e: AutomationEvent) => void) => () => void;
   };
-  browser: { reset: () => Promise<void> };
+  browser: {
+    reset: () => Promise<void>;
+    applyEnvironment: () => Promise<{ proxyRules: string | null; proxyConfigured: boolean; webrtcGuard: boolean }>;
+    testProxy: () => Promise<{ url: string; proxyRules: string | null; proxyConfigured: boolean; resolvedProxy?: string | null }>;
+  };
   freeBrowser: {
     attach: (url: string, top?: number) => Promise<void>;
     setTop: (top: number) => Promise<void>;
