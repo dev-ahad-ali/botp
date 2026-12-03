@@ -1,5 +1,6 @@
 import type { NumberInfo } from '../../numbers/client';
 import type { AutomationService, ServiceView } from '../types';
+import { waitForPage } from '../wait';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Deliberate pause between steps so the page can settle before the next action. */
@@ -194,14 +195,13 @@ const SUBMIT_LOGIN_PASSWORD = `() => {
 
 export type TwilioStage = 'signup' | 'email' | 'phone' | 'login-email' | 'login-password';
 
-export async function waitForStage(view: ServiceView, stage: TwilioStage, stop: () => boolean, timeoutMs = 45_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (stop()) throw new Error('Stopped');
-    if (await view.evaluate<boolean>(AT_STAGE, stage)) return;
-    await sleep(250);
-  }
-  throw new Error(`Twilio: ${stage} stage not reached`);
+export async function waitForStage(view: ServiceView, stage: TwilioStage, stop: () => boolean, timeoutMs = 90_000) {
+  await waitForPage(view, stop, {
+    label: `Twilio ${stage} page`,
+    readyFn: AT_STAGE,
+    arg: stage,
+    timeoutMs,
+  });
 }
 
 export const twilioService: AutomationService = {
@@ -210,7 +210,7 @@ export const twilioService: AutomationService = {
   startUrl: 'https://www.twilio.com/try-twilio',
 
   async waitForStart(view, stop, timeoutMs) {
-    await waitForStage(view, 'signup', stop, timeoutMs ?? 30_000);
+    await waitForStage(view, 'signup', stop, timeoutMs ?? 90_000);
   },
 
   async run(ctx) {
@@ -244,7 +244,7 @@ export const twilioService: AutomationService = {
     const hasTooManyAttempts = async () => (await view.evaluate<string>(READ_PHONE_ERROR).catch(() => '')) === 'too-many-attempts';
 
     await view.goto(this.startUrl);
-    await waitForStage(view, 'signup', stop);
+    await waitForStage(view, 'signup', stop, 90_000);
     await pause();
 
     let read = await view.evaluate<typeof fields & { terms: boolean }>(READ_SIGNUP);
@@ -257,13 +257,13 @@ export const twilioService: AutomationService = {
     if (!matches(read)) throw new Error('Twilio: signup form was not filled correctly');
     await pause();
     if (stop()) return;
-    await sleep(SIGNUP_CAPTCHA_WAIT_MS);
+    await sleepStoppable(SIGNUP_CAPTCHA_WAIT_MS, stop);
     if (stop()) return;
     if (!await view.evaluate<boolean>(SUBMIT_SIGNUP)) throw new Error('Twilio: signup submit button not found');
     await log('signup form submitted', read);
     await pause();
 
-    await waitForStage(view, 'email', stop);
+    await waitForStage(view, 'email', stop, 90_000);
     if (stop()) return;
     await pause();
     await log('waiting for email verification code');
@@ -278,7 +278,7 @@ export const twilioService: AutomationService = {
     await log(`email code submitted: ${code}`);
     await pause();
 
-    await waitForStage(view, 'phone', stop);
+    await waitForStage(view, 'phone', stop, 90_000);
     if (stop()) return;
     await pause();
 
@@ -294,7 +294,7 @@ export const twilioService: AutomationService = {
 
     for (let i = 1; i <= FIRST_NUMBER_RETRIES && !tooManyAttempts; i++) {
       if (stop()) return;
-      await waitForStage(view, 'phone', stop, 15_000);
+      await waitForStage(view, 'phone', stop, 60_000);
       const retry = await getNumber();
       if (stop()) return;
       await log(`form-3 retry ${i}/${FIRST_NUMBER_RETRIES}: trying ${retry.phone}`);
@@ -307,7 +307,7 @@ export const twilioService: AutomationService = {
     // Re-authenticate with the email and password from form-1.
     await log('form-3 retries complete; opening Twilio login');
     await view.goto(LOGIN_URL);
-    await waitForStage(view, 'login-email', stop);
+    await waitForStage(view, 'login-email', stop, 90_000);
     if (stop()) return;
     await pause();
     await view.evaluate<boolean>(FILL_LOGIN_EMAIL, { email });
@@ -318,7 +318,7 @@ export const twilioService: AutomationService = {
     await log(`login email submitted: ${email}`);
     await pause();
 
-    await waitForStage(view, 'login-password', stop);
+    await waitForStage(view, 'login-password', stop, 90_000);
     if (stop()) return;
     await pause();
     await log(`login password form reached; waiting ${LOGIN_CAPTCHA_WAIT_MS / 1000}s for CAPTCHA`);
@@ -332,7 +332,7 @@ export const twilioService: AutomationService = {
     await pause();
 
     // After logging in, form-3 is shown again: try two more fresh numbers.
-    await waitForStage(view, 'phone', stop, 60_000);
+    await waitForStage(view, 'phone', stop, 90_000);
     if (stop()) return;
     await pause();
 
@@ -350,7 +350,7 @@ export const twilioService: AutomationService = {
       await sleepStoppable(NUMBER_RETRY_WAIT_MS, stop);
       tooManyAttempts = await hasTooManyAttempts();
       if (tooManyAttempts) await log('returning form-3: too many attempts detected; skipping remaining number retries');
-      if (i < RETURN_NUMBER_RETRIES && !tooManyAttempts) await waitForStage(view, 'phone', stop, 15_000);
+      if (i < RETURN_NUMBER_RETRIES && !tooManyAttempts) await waitForStage(view, 'phone', stop, 60_000);
     }
 
     await log('Twilio flow complete; resetting to signup for a fresh email');

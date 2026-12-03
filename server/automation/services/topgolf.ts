@@ -1,4 +1,5 @@
 import type { AutomationService, ServiceView } from '../types';
+import { waitForPage } from '../wait';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -125,18 +126,20 @@ function phoneMatches(wantDigits: string, enteredDigits: string, countryLabel: s
   return enteredDigits === wantNational || enteredDigits.replace(/^0+/, '') === wantNational.replace(/^0+/, '');
 }
 
-async function waitForStage(view: ServiceView, stage: 'phone' | 'next', stop: () => boolean, timeoutMs = 45_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (stop()) throw new Error('Stopped');
-    if (await view.evaluate<boolean>(AT_STAGE, stage).catch(() => false)) return;
-    if (stage === 'next') {
-      const serverError = await view.evaluate<string>(READ_SERVER_ERROR).catch(() => '');
-      if (serverError) throw new Error(`Topgolf: ${serverError}`);
-    }
-    await sleep(250);
-  }
-  throw new Error(`Topgolf: ${stage} stage not reached`);
+async function waitForStage(view: ServiceView, stage: 'phone' | 'next', stop: () => boolean, timeoutMs = 90_000) {
+  await waitForPage(view, stop, {
+    label: `Topgolf ${stage} page`,
+    readyFn: AT_STAGE,
+    arg: stage,
+    timeoutMs,
+    onPoll: stage === 'next'
+      ? async (probe) => {
+          if (probe.challenge || probe.ready) return;
+          const serverError = await view.evaluate<string>(READ_SERVER_ERROR).catch(() => '');
+          if (serverError) throw new Error(`Topgolf: ${serverError}`);
+        }
+      : undefined,
+  });
 }
 
 export const topgolfService: AutomationService = {
@@ -146,11 +149,20 @@ export const topgolfService: AutomationService = {
   usesTempMail: false,
 
   async waitForStart(view, stop, timeoutMs) {
-    await waitForStage(view, 'phone', stop, timeoutMs ?? 30_000);
+    await waitForStage(view, 'phone', stop, timeoutMs ?? 90_000);
   },
 
   async run(ctx) {
     const { view, number, log, stop } = ctx;
+
+    // The environment can be applied after the previous reset, so confirm the page
+    // and any verification challenge are settled before inspecting the phone form.
+    await waitForPage(view, stop, {
+      label: 'Topgolf phone page before round',
+      readyFn: AT_STAGE,
+      arg: 'phone',
+      timeoutMs: 90_000,
+    });
 
     const alreadyClean = await view.evaluate<boolean>(AT_STAGE, 'clean-phone').catch(() => false);
     if (!alreadyClean) {
@@ -189,9 +201,13 @@ export const topgolfService: AutomationService = {
     }
     await log('form submitted');
 
-    await waitForStage(view, 'next', stop, 30_000);
+    await waitForStage(view, 'next', stop, 90_000);
     if (stop()) return;
-    await log('verification code page reached; waiting 5s');
-    await sleepStoppable(STEP_WAIT_MS, stop);
+    await log('verification code page reached; waiting for it to settle');
+    await waitForPage(view, stop, {
+      label: 'Topgolf verification page',
+      timeoutMs: 90_000,
+      settleMs: STEP_WAIT_MS,
+    });
   },
 };

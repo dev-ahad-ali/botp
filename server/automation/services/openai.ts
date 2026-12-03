@@ -1,5 +1,6 @@
 import type { NumberInfo } from '../../numbers/client';
 import type { AutomationService, ServiceView } from '../types';
+import { waitForPage } from '../wait';
 
 export type OpenAIOutcome = 'ok' | 'failed-to-create-account';
 
@@ -131,16 +132,14 @@ export async function waitForStage(
   view: ServiceView,
   stage: 'start' | 'phone' | 'password' | 'code',
   stop: () => boolean,
-  timeoutMs = 45_000,
+  timeoutMs = 90_000,
 ) {
-  const detector = stage === 'code' ? AT_CODE_FORM : AT_STAGE;
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (stop()) throw new Error('Stopped');
-    if (await view.evaluate<boolean>(detector, stage)) return;
-    await sleep(250);
-  }
-  throw new Error(`OpenAI: ${stage} stage not reached`);
+  await waitForPage(view, stop, {
+    label: `OpenAI ${stage} page`,
+    readyFn: stage === 'code' ? AT_CODE_FORM : AT_STAGE,
+    arg: stage,
+    timeoutMs,
+  });
 }
 
 export const openaiService: AutomationService = {
@@ -150,7 +149,7 @@ export const openaiService: AutomationService = {
   usesTempMail: false,
 
   async waitForStart(view, stop, timeoutMs) {
-    await waitForStage(view, 'start', stop, timeoutMs ?? 30_000);
+    await waitForStage(view, 'start', stop, timeoutMs ?? 90_000);
     // Form 1 has a CAPTCHA/session token that needs a moment before the next attempt.
     await sleepStoppable(FORM1_SETTLE_MS, stop);
   },
@@ -159,13 +158,13 @@ export const openaiService: AutomationService = {
     const { view, password, number, getNumber, log, stop } = ctx;
 
     await view.goto(this.startUrl);
-    await waitForStage(view, 'start', stop);
+    await waitForStage(view, 'start', stop, 90_000);
     await pause(stop);
     if (!await view.evaluate<boolean>(CLICK_PHONE)) throw new Error('OpenAI: Continue with phone button not found');
     await log('continue with phone clicked');
     await pause(stop);
 
-    await waitForStage(view, 'phone', stop);
+    await waitForStage(view, 'phone', stop, 90_000);
     await pause(stop);
 
     const digits = (value: string) => (value || '').replace(/\D/g, '');
@@ -193,9 +192,9 @@ export const openaiService: AutomationService = {
     for (;;) {
       if (stop()) return;
       const result = await Promise.race([
-        waitForStage(view, 'password', stop, 20_000).then(() => 'password' as const),
+        waitForStage(view, 'password', stop, 60_000).then(() => 'password' as const),
         (async () => {
-          const deadline = Date.now() + 20_000;
+          const deadline = Date.now() + 60_000;
           while (Date.now() < deadline) {
             if (stop()) throw new Error('Stopped');
             const errors = await view.evaluate<{ invalidNumber: boolean; failedToCreate: boolean }>(READ_ERRORS).catch(() => ({
@@ -230,9 +229,9 @@ export const openaiService: AutomationService = {
 
     // After password submission, either the code form appears or account creation fails.
     const outcome = await Promise.race([
-      waitForStage(view, 'code', stop, 45_000).then(() => 'code' as const),
+      waitForStage(view, 'code', stop, 90_000).then(() => 'code' as const),
       (async () => {
-        const deadline = Date.now() + 45_000;
+        const deadline = Date.now() + 90_000;
         while (Date.now() < deadline) {
           if (stop()) throw new Error('Stopped');
           const errors = await view.evaluate<{ invalidNumber: boolean; failedToCreate: boolean }>(READ_ERRORS).catch(() => ({

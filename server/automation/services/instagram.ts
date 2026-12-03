@@ -1,5 +1,6 @@
 import type { NumberInfo } from '../../numbers/client';
 import type { AutomationService, ServiceView } from '../types';
+import { waitForPage } from '../wait';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -203,8 +204,10 @@ const READ_SUBMIT_OUTCOME = `() => {
   const submit = findSubmit();
   const onForm = !!(mobile && password && fullName && username && boxes.day && boxes.month && boxes.year && submit);
   const bodyText = (document.body && document.body.innerText || '').trim();
-  if (!onForm && bodyText.length > 0) {
-    return { nextPage: true, busy: false, mobileInvalid: false, mobileError: '', registrationError: '', otherError: '' };
+  const challenge = /just a moment|checking your browser|verify you are human|verifying you are human|attention required|enable javascript and cookies to continue|complete the security check|security verification|please wait while we check/i.test(bodyText)
+    || !!document.querySelector('#cf-challenge-running, .cf-browser-verification, #challenge-running, #challenge-stage, #challenge-form');
+  if (!onForm && !challenge && bodyText.length > 0) {
+    return { nextPage: true, challenge: false, busy: false, mobileInvalid: false, mobileError: '', registrationError: '', otherError: '' };
   }
 
   const root = mainRoot();
@@ -250,7 +253,7 @@ const READ_SUBMIT_OUTCOME = `() => {
     otherError = 'Username is already taken';
   }
 
-  return { nextPage: false, busy, mobileInvalid, mobileError, registrationError, otherError };
+  return { nextPage: false, challenge, busy, mobileInvalid, mobileError, registrationError, otherError };
 }`;
 
 const DISMISS_ERROR_DIALOG = `() => {
@@ -312,14 +315,13 @@ async function selectCombobox(
   return picked;
 }
 
-async function waitForStage(view: ServiceView, stage: 'form' | 'next', stop: () => boolean, timeoutMs = 45_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (stop()) throw new Error('Stopped');
-    if (await view.evaluate<boolean>(AT_STAGE, stage).catch(() => false)) return;
-    await sleep(250);
-  }
-  throw new Error(`Instagram: ${stage} stage not reached`);
+async function waitForStage(view: ServiceView, stage: 'form' | 'next', stop: () => boolean, timeoutMs = 90_000) {
+  await waitForPage(view, stop, {
+    label: `Instagram ${stage} page`,
+    readyFn: AT_STAGE,
+    arg: stage,
+    timeoutMs,
+  });
 }
 
 type FormValues = { mobile: string; password: string; fullName: string; username: string };
@@ -360,6 +362,7 @@ type SubmitOutcome =
 async function readSubmitOutcome(view: ServiceView) {
   return view.evaluate<{
     nextPage: boolean;
+    challenge: boolean;
     busy: boolean;
     mobileInvalid: boolean;
     mobileError: string;
@@ -401,7 +404,7 @@ async function probeFocusValidation(view: ServiceView, stop: () => boolean): Pro
   return null;
 }
 
-async function waitAfterSubmit(view: ServiceView, stop: () => boolean, timeoutMs = 30_000): Promise<SubmitOutcome> {
+async function waitAfterSubmit(view: ServiceView, stop: () => boolean, timeoutMs = 90_000): Promise<SubmitOutcome> {
   const startedAt = Date.now();
   const deadline = startedAt + timeoutMs;
   const initialState = await readSubmitOutcome(view);
@@ -415,6 +418,11 @@ async function waitAfterSubmit(view: ServiceView, stop: () => boolean, timeoutMs
     const elapsed = Date.now() - startedAt;
     const settled = elapsed >= 1_000;
     const state = await readSubmitOutcome(view);
+    // A Cloudflare/browser-verification interstitial is not a successful next page.
+    if (state?.challenge) {
+      await sleep(250);
+      continue;
+    }
     if (state?.busy) sawBusy = true;
     if (state && !state.registrationError) sawRegErrorCleared = true;
 
@@ -445,13 +453,22 @@ export const instagramService: AutomationService = {
   resetBrowserPerRound: true,
 
   async waitForStart(view, stop, timeoutMs) {
-    await waitForStage(view, 'form', stop, timeoutMs ?? 30_000);
+    await waitForStage(view, 'form', stop, timeoutMs ?? 90_000);
     // Wait 5s after the registration form loads (including after each browser reset) before starting.
     await sleepStoppable(STEP_WAIT_MS, stop);
   },
 
   async run(ctx) {
     const { view, firstName, lastName, password, number, getNumber, log, stop } = ctx;
+
+    // The environment can be applied after the previous reset, so confirm the form
+    // and any verification challenge are settled before inspecting or filling it.
+    await waitForPage(view, stop, {
+      label: 'Instagram form before round',
+      readyFn: AT_STAGE,
+      arg: 'form',
+      timeoutMs: 90_000,
+    });
 
     const alreadyClean = await view.evaluate<boolean>(AT_STAGE, 'clean-form').catch(() => false);
     if (!alreadyClean) {
@@ -482,11 +499,15 @@ export const instagramService: AutomationService = {
       }
       await log(retry === 0 ? `form submitted (${mobile})` : `retry ${retry}/${MAX_NUMBER_RETRIES} submitted (${mobile})`);
 
-      const outcome = await waitAfterSubmit(view, stop, 30_000);
+      const outcome = await waitAfterSubmit(view, stop, 90_000);
       if (outcome.kind === 'next') {
         if (stop()) return;
-        await log('next page reached; waiting 5s');
-        await sleepStoppable(STEP_WAIT_MS, stop);
+        await log('next page reached; waiting for it to settle');
+        await waitForPage(view, stop, {
+          label: 'Instagram next page',
+          timeoutMs: 90_000,
+          settleMs: STEP_WAIT_MS,
+        });
         return;
       }
 

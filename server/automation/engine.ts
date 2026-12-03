@@ -53,7 +53,7 @@ async function resetService(service: AutomationService, view: ServiceView) {
   await stoppable(serviceView.reset());
   await wait(400);
   if (shouldStop) throw new Error('Stopped');
-  await service.waitForStart?.(view, () => shouldStop, 30_000);
+  await service.waitForStart?.(view, () => shouldStop, 90_000);
 }
 
 /** Destroys and recreates the embedded browser session, then waits for the stage-1 form. */
@@ -61,7 +61,7 @@ async function resetBrowserForRound(service: AutomationService, view: ServiceVie
   await stoppable(resetBrowserViews());
   await wait(400);
   if (shouldStop) throw new Error('Stopped');
-  await service.waitForStart?.(view, () => shouldStop, 30_000);
+  await service.waitForStart?.(view, () => shouldStop, 90_000);
 }
 
 export async function startAutomation(onEvent: (e: AutomationEvent) => void) {

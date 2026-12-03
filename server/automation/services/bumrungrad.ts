@@ -1,4 +1,5 @@
 import type { AutomationService, ServiceView } from '../types';
+import { waitForPage } from '../wait';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -84,15 +85,14 @@ async function waitForStage(
   view: ServiceView,
   stage: 'phone' | 'code',
   stop: () => boolean,
-  timeoutMs = 45_000,
+  timeoutMs = 90_000,
 ) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (stop()) throw new Error('Stopped');
-    if (await view.evaluate<boolean>(AT_STAGE, stage)) return;
-    await sleep(250);
-  }
-  throw new Error(`Bumrungrad: ${stage} stage not reached`);
+  await waitForPage(view, stop, {
+    label: `Bumrungrad ${stage} page`,
+    readyFn: AT_STAGE,
+    arg: stage,
+    timeoutMs,
+  });
 }
 
 export const bumrungradService: AutomationService = {
@@ -102,14 +102,14 @@ export const bumrungradService: AutomationService = {
   usesTempMail: false,
 
   async waitForStart(view, stop, timeoutMs) {
-    await waitForStage(view, 'phone', stop, timeoutMs ?? 30_000);
+    await waitForStage(view, 'phone', stop, timeoutMs ?? 90_000);
   },
 
   async run(ctx) {
     const { view, number, log, stop } = ctx;
 
     await view.goto(this.startUrl);
-    await waitForStage(view, 'phone', stop);
+    await waitForStage(view, 'phone', stop, 90_000);
     await pause(stop);
 
     const dialCode = number.dialCode
@@ -142,17 +142,25 @@ export const bumrungradService: AutomationService = {
     if (!submitted) throw new Error('Bumrungrad: continue button not found or disabled');
     await log(`phone submitted: ${fullNumber}`);
 
-    // After submit, wait for the next screen/code form, then wait 5s.
-    const reachedNext = await waitForStage(view, 'code', stop, 30_000).then(() => true).catch(() => false);
+    // After submit, wait for the next screen/code form, then let it settle.
+    await waitForStage(view, 'code', stop, 90_000);
     if (stop()) return;
-    if (!reachedNext) throw new Error('Bumrungrad: verification screen not reached');
-    await log('next screen reached; waiting 5s');
-    await sleepStoppable(STEP_WAIT_MS, stop);
+    await log('next screen reached; waiting for it to settle');
+    await waitForPage(view, stop, {
+      label: 'Bumrungrad verification page',
+      timeoutMs: 90_000,
+      settleMs: STEP_WAIT_MS,
+    });
     if (stop()) return;
 
-    // Return to base URL and wait 5s before next round.
+    // Return to the base URL and wait for the phone form before the next round.
     await view.goto(this.startUrl);
-    await log('returned to base URL; waiting 5s');
-    await sleepStoppable(STEP_WAIT_MS, stop);
+    await waitForStage(view, 'phone', stop, 90_000);
+    await log('returned to base URL; phone form ready');
+    await waitForPage(view, stop, {
+      label: 'Bumrungrad start page',
+      timeoutMs: 90_000,
+      settleMs: STEP_WAIT_MS,
+    });
   },
 };
