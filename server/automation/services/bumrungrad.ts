@@ -143,27 +143,19 @@ export const bumrungradService: AutomationService = {
     if (!submitted) throw new Error('Bumrungrad: continue button not found or disabled');
     await log(`phone submitted: ${fullNumber}`);
 
-    // After submit, wait for the next screen/code form, then let it settle.
-    await waitForStage(view, 'code', stop, 90_000);
-    if (stop()) return;
-    await log('next screen reached; waiting for it to settle');
-    await waitForPage(view, stop, {
-      label: 'Bumrungrad verification page',
-      timeoutMs: 90_000,
-      settleMs: STEP_WAIT_MS,
-    });
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
+    // Submission is the success point. The next page can be slow/challenged; don't fail the run.
+    await log('submission complete; waiting 8s before returning to start');
+    await sleepStoppable(8_000, stop);
     if (stop()) return;
 
-    // Return to the base URL and wait for the phone form before the next round.
     await view.goto(this.startUrl);
-    await waitForStage(view, 'phone', stop, 90_000);
-    await log('returned to base URL; phone form ready');
-    await waitForPage(view, stop, {
-      label: 'Bumrungrad start page',
-      timeoutMs: 90_000,
-      settleMs: STEP_WAIT_MS,
-    });
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
+    try {
+      await waitForStage(view, 'phone', stop, 90_000);
+      await log('returned to base URL; phone form ready');
+    } catch (err) {
+      if (stop()) throw err;
+      const message = err instanceof Error ? err.message : String(err);
+      await log(`post-submit reset wait skipped: ${message}`);
+    }
   },
 };

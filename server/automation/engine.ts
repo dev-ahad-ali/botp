@@ -59,7 +59,7 @@ async function resetService(service: AutomationService, view: ServiceView, proxy
 
 /** Destroys and recreates the embedded browser session, then waits for the stage-1 form. */
 async function resetBrowserForRound(service: AutomationService, view: ServiceView, proxyEnabled: boolean) {
-  await stoppable(resetBrowserViews());
+  await stoppable(resetBrowserViews({ includeTempMail: service.usesTempMail !== false }));
   await wait(400);
   if (shouldStop) throw new Error('Stopped');
   await service.waitForStart?.(view, () => shouldStop, 90_000, proxyEnabled);
@@ -197,7 +197,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
             if (isRetry) {
               emit({ type: 'log', runId: 0, message: `${service.name}: retrying round ${round + 1}/${SERVICE_BATCH_SIZE} (attempt ${roundRetries + 1}/${ROUND_MAX_RETRIES + 1})` });
               try {
-                await resetBrowserViews();
+                await resetBrowserViews({ includeTempMail: usesTempMail });
                 await wait(1500);
                 const proxyEnabledRetry = isProxyEnabled(cfg, service.key);
                 if (service.resetBrowserPerRound) {
@@ -207,7 +207,9 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
                 }
                 if (usesTempMail && provider) {
                   emit({ type: 'focus', tab: 'tempsite' });
-                  address = await stoppable(tempMail.freshAddress(address));
+                  const opened = await stoppable(tempMail.openTempMail(provider));
+                  address = await stoppable(tempMail.freshAddress(opened.address));
+                  emit({ type: 'temp:open', service: provider.name, url: provider.url });
                   emit({ type: 'temp:address', address });
                 }
               } catch (resetErr) {
@@ -396,7 +398,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
             emit({ type: 'log', runId: 0, message: `${service.name}: exhausted retries; switching to ${next.name}` });
             emit({ type: 'focus', tab: 'service' });
             serviceView.rememberStartUrl(next.startUrl);
-            await resetBrowserViews().catch(() => undefined);
+            await resetBrowserViews({ includeTempMail: next.usesTempMail !== false }).catch(() => undefined);
             await serviceView.openSite(next.startUrl).catch(() => undefined);
             emit({ type: 'log', runId: 0, message: `switched service tab to ${next.name} (${next.startUrl}); waiting 60s for page/captcha load` });
             await wait(BROWSER_RESET_PAUSE_MS);
@@ -419,7 +421,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
           });
           emit({ type: 'focus', tab: 'service' });
           serviceView.rememberStartUrl(next.startUrl);
-          await resetBrowserViews();
+          await resetBrowserViews({ includeTempMail: next.usesTempMail !== false });
           await serviceView.openSite(next.startUrl).catch(() => undefined);
           emit({ type: 'log', runId: 0, message: `switched service tab to ${next.name} (${next.startUrl}); waiting 60s for page/captcha load` });
           await wait(BROWSER_RESET_PAUSE_MS);
