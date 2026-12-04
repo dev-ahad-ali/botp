@@ -13,7 +13,7 @@ const sleepStoppable = async (ms: number, stop: () => boolean) => {
   if (stop()) throw new Error('Stopped');
 };
 
-const pause = (stop: () => boolean) => sleepStoppable(350, stop);
+const pause = (stop: () => boolean, proxyEnabled = false) => sleepStoppable(proxyEnabled ? 10_000 : 350, stop);
 const STEP_WAIT_MS = 5_000;
 const MAX_NUMBER_RETRIES = 5;
 
@@ -445,7 +445,7 @@ export const facebookService: AutomationService = {
   },
 
   async run(ctx) {
-    const { view, firstName, lastName, password, number, getNumber, log, stop } = ctx;
+    const { view, proxyEnabled, stepPause, firstName, lastName, password, number, getNumber, log, stop } = ctx;
 
     // The environment can be applied after the previous reset, so confirm the form
     // and any verification challenge are settled before inspecting or filling it.
@@ -461,7 +461,7 @@ export const facebookService: AutomationService = {
       await view.goto(this.startUrl);
       await waitForStage(view, 'form', stop);
     }
-    await pause(stop);
+    if (proxyEnabled) await stepPause(10_000);
 
     let currentNumber: NumberInfo = number;
     let mobile = fullNumber(currentNumber);
@@ -521,6 +521,7 @@ export const facebookService: AutomationService = {
           timeoutMs: 90_000,
           settleMs: STEP_WAIT_MS,
         });
+        if (proxyEnabled) await stepPause(10_000);
         return;
       }
 
@@ -541,6 +542,7 @@ export const facebookService: AutomationService = {
 
       await view.evaluate(FILL_MOBILE_AND_PASSWORD, { mobile, password });
       await pause(stop);
+      if (proxyEnabled) await stepPause(10_000);
       if (outcome.waitMs > 0) {
         await log(`waiting ${outcome.waitMs / 1000}s before retrying with new number`);
         await sleepStoppable(outcome.waitMs, stop);

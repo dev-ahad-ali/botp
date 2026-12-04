@@ -13,7 +13,7 @@ const sleepStoppable = async (ms: number, stop: () => boolean) => {
   if (stop()) throw new Error('Stopped');
 };
 
-const pause = (stop: () => boolean) => sleepStoppable(350, stop);
+const pause = (stop: () => boolean, proxyEnabled = false) => sleepStoppable(proxyEnabled ? 10_000 : 350, stop);
 const STEP_WAIT_MS = 5_000;
 const MAX_NUMBER_RETRIES = 5;
 
@@ -454,12 +454,11 @@ export const instagramService: AutomationService = {
 
   async waitForStart(view, stop, timeoutMs) {
     await waitForStage(view, 'form', stop, timeoutMs ?? 90_000);
-    // Wait 5s after the registration form loads (including after each browser reset) before starting.
     await sleepStoppable(STEP_WAIT_MS, stop);
   },
 
   async run(ctx) {
-    const { view, firstName, lastName, password, number, getNumber, log, stop } = ctx;
+    const { view, proxyEnabled, stepPause, firstName, lastName, password, number, getNumber, log, stop } = ctx;
 
     // The environment can be applied after the previous reset, so confirm the form
     // and any verification challenge are settled before inspecting or filling it.
@@ -475,6 +474,7 @@ export const instagramService: AutomationService = {
       await view.goto(this.startUrl);
       await waitForStage(view, 'form', stop);
     }
+    if (proxyEnabled) await stepPause(10_000);
     await pause(stop);
 
     let currentNumber: NumberInfo = number;
@@ -508,6 +508,7 @@ export const instagramService: AutomationService = {
           timeoutMs: 90_000,
           settleMs: STEP_WAIT_MS,
         });
+        if (proxyEnabled) await stepPause(10_000);
         return;
       }
 
@@ -533,9 +534,7 @@ export const instagramService: AutomationService = {
         await waitForStage(view, 'form', stop);
       }
       await fillRegistrationForm(view, { mobile, password, fullName, username }, stop);
-      // Instagram also rejects numbers immediately under the contact field
-      // ("Please enter a valid ..."). Treat those like the registration error
-      // and pause 5s before submitting with the next number.
+      if (proxyEnabled) await stepPause(10_000);
       const retryWaitMs = Math.max(outcome.waitMs, STEP_WAIT_MS);
       if (retryWaitMs > 0) {
         await log(`waiting ${retryWaitMs / 1000}s before retrying with new number`);

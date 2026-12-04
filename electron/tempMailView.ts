@@ -4,6 +4,8 @@ import { registerBrowserWebContents } from './browserEnvironment';
 
 const EMAIL_RE = /[\w.+-]+@[\w.-]+\.[a-z]{2,}/i;
 const STOP = { stopped: true } as const;
+const LOAD_RETRIES = 2;
+const LOAD_RETRY_DELAY_MS = 2_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const SELECTORS = {
@@ -66,6 +68,8 @@ let homeUrl = '';
 let stopSignal = createStopSignal();
 let stopRequested = false;
 let sessionId = 0;
+let loadFailures = 0;
+const MAX_AUTO_RELOADS = 2;
 
 export function setMainWindow(window: BrowserWindow) {
   win = window;
@@ -106,6 +110,24 @@ async function ensureView(): Promise<WebContentsView> {
     view.webContents.on('did-navigate', (_e, url) => {
       siteUrl = url;
       win?.webContents.send('tempSite:url', url);
+    });
+    view.webContents.on('did-finish-load', () => {
+      loadFailures = 0;
+    });
+    view.webContents.on('did-fail-load', (_e, code, _desc, url, isMainFrame) => {
+      if (!isMainFrame || code === -3 || !view) return;
+      if (loadFailures >= MAX_AUTO_RELOADS) return;
+      const target = url && /^https?:/i.test(url) && isAllowedTempUrl(url) ? url : siteUrl || homeUrl || inboxUrl;
+      if (!target) return;
+      loadFailures += 1;
+      const delay = LOAD_RETRY_DELAY_MS * loadFailures;
+      console.warn(`[temp-mail-view] load failed (${code}) for ${url}; retry ${loadFailures}/${MAX_AUTO_RELOADS} in ${delay}ms`);
+      setTimeout(() => {
+        if (!view) return;
+        void loadWithRetry(view.webContents, target).catch((err) => {
+          console.warn('[temp-mail-view] auto-reload failed', err);
+        });
+      }, delay);
     });
   }
   return view;
@@ -304,17 +326,27 @@ function isAbortError(error: unknown) {
   return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: string }).code === 'ERR_ABORTED';
 }
 
+async function loadWithRetry(wc: Electron.WebContents, url: string) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= LOAD_RETRIES; attempt++) {
+    try {
+      await wc.loadURL(url);
+      return;
+    } catch (error) {
+      if (isAbortError(error)) return;
+      lastError = error;
+      if (attempt < LOAD_RETRIES) await sleep(LOAD_RETRY_DELAY_MS * (attempt + 1));
+    }
+  }
+  throw lastError;
+}
+
 export async function openSite(url: string) {
   if (!url) throw new Error('Temp mail URL is not configured');
   if (!isAllowedTempUrl(url)) throw new Error('Temp mail: only the inbox and opened messages are allowed');
   const current = await ensureView();
   if (current.webContents.getURL() !== url && siteUrl !== url) {
-    try {
-      await current.webContents.loadURL(url);
-    } catch (error) {
-      // Redirects or a superseding navigation can abort an in-flight load.
-      if (!isAbortError(error)) throw error;
-    }
+    await loadWithRetry(current.webContents, url);
   }
   siteUrl = url;
   if (!/\/view\//.test(url)) {
@@ -359,6 +391,7 @@ export async function resetSession() {
   view = null;
   siteUrl = '';
   inboxUrl = homeUrl;
+  loadFailures = 0;
   sessionId += 1;
   old?.webContents.close();
   resetStop();

@@ -22,8 +22,15 @@ export type ServiceView = {
   url: () => string;
 };
 
+/** Stoppable pause between meaningful automation actions. */
+export type StepPause = (baseMs?: number) => Promise<void>;
+
 export type RunContext = {
   view: ServiceView;
+  /** True only when a proxy rule is enabled. */
+  proxyEnabled: boolean;
+  /** Stoppable pause helper; in proxy mode callers use it for 10s page/submit settles. */
+  stepPause: StepPause;
   email: string;
   password: string;
   firstName: string;
@@ -46,6 +53,6 @@ export interface AutomationService {
   /** Recreate the browser session between every round instead of only reloading the URL. */
   resetBrowserPerRound?: boolean;
   /** Optional hook used after a reset to confirm the form is ready before the next run. */
-  waitForStart?(view: ServiceView, stop: () => boolean, timeoutMs?: number): Promise<void>;
+  waitForStart?(view: ServiceView, stop: () => boolean, timeoutMs?: number, proxyEnabled?: boolean): Promise<void>;
   run(ctx: RunContext): Promise<void | string>;
 }

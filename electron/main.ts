@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, Notification } from 'electron';
 import path from 'node:path';
 import { startAutomation, stopAutomation } from '../server/automation/engine';
 import { SERVICES } from '../server/automation/registry';
@@ -149,10 +149,26 @@ function registerIpc() {
     return found;
   });
 
+  const notifyFailure = (title: string, body: string) => {
+    if (!Notification.isSupported()) return;
+    new Notification({ title, body: body.slice(0, 240) }).show();
+  };
+
   ipcMain.handle('automation:start', () => {
     if (!win) return;
+    let currentService = '';
     void startAutomation((evt) => {
       win?.webContents.send('automation:event', evt);
+      if (evt.type === 'run:start') currentService = evt.service;
+      if (evt.type === 'run:done' && evt.status === 'failed') {
+        notifyFailure(
+          'Automation failed',
+          `${currentService ? `${currentService}: ` : ''}${evt.error ?? `Run #${evt.runId} failed`}`,
+        );
+      }
+      if (evt.type === 'log' && evt.runId === 0 && /^automation error:/i.test(evt.message)) {
+        notifyFailure('Automation error', evt.message.replace(/^automation error:\s*/i, ''));
+      }
       if (evt.type === 'temp:open' || evt.type === 'temp:address' || evt.type === 'temp:code') emitTemp(evt);
     });
   });

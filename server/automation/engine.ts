@@ -49,20 +49,24 @@ const parseIds = (value?: string) =>
 const serviceRangesKey = (serviceKey: string) => `service_ranges_${serviceKey}`;
 
 /** Returns the service view to its configured start URL and waits for the stage-1 form. */
-async function resetService(service: AutomationService, view: ServiceView) {
+async function resetService(service: AutomationService, view: ServiceView, proxyEnabled: boolean) {
   await stoppable(serviceView.reset());
   await wait(400);
   if (shouldStop) throw new Error('Stopped');
-  await service.waitForStart?.(view, () => shouldStop, 90_000);
+  await service.waitForStart?.(view, () => shouldStop, 90_000, proxyEnabled);
 }
 
 /** Destroys and recreates the embedded browser session, then waits for the stage-1 form. */
-async function resetBrowserForRound(service: AutomationService, view: ServiceView) {
+async function resetBrowserForRound(service: AutomationService, view: ServiceView, proxyEnabled: boolean) {
   await stoppable(resetBrowserViews());
   await wait(400);
   if (shouldStop) throw new Error('Stopped');
-  await service.waitForStart?.(view, () => shouldStop, 90_000);
+  await service.waitForStart?.(view, () => shouldStop, 90_000, proxyEnabled);
 }
+
+const isProxyEnabled = (cfg: Record<string, string>) =>
+  ['1', 'true', 'yes', 'on'].includes((cfg.browser_proxy_enabled || '').trim().toLowerCase()) &&
+  !!(cfg.browser_proxy_rules || '').trim();
 
 export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
   if (running) return;
@@ -145,10 +149,11 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
         };
 
         // Start this service batch from a clean form (or fresh session for per-round reset services).
+        const proxyEnabled = isProxyEnabled(cfg);
         if (service.resetBrowserPerRound && attempt === 0) {
-          await resetBrowserForRound(service, view);
+          await resetBrowserForRound(service, view, proxyEnabled);
         } else {
-          await resetService(service, view);
+          await resetService(service, view, proxyEnabled);
         }
         if (shouldStop) break;
 
@@ -246,8 +251,13 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
               await log(`browser environment failed: ${message}`);
             }
 
+            const stepPause = async (baseMs = 400) => {
+              await wait(baseMs);
+            };
             const outcome = await service.run({
               view,
+              proxyEnabled,
+              stepPause,
               email: address,
               password: randomPassword(16),
               firstName: randomFirstName(),
@@ -299,10 +309,10 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
             if (!shouldStop && !(service.resetBrowserPerRound && round === SERVICE_BATCH_SIZE - 1)) {
               try {
                 if (service.resetBrowserPerRound) {
-                  await resetBrowserForRound(service, view);
+                  await resetBrowserForRound(service, view, proxyEnabled);
                   await log('browser reset to signup form');
                 } else {
-                  await resetService(service, view);
+                  await resetService(service, view, proxyEnabled);
                   await log('service reset to signup form');
                 }
                 await wait(500);
@@ -322,7 +332,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
             emit({ type: 'run:done', runId: run.id, status, error: message });
             if (!shouldStop && service.resetBrowserPerRound && round < SERVICE_BATCH_SIZE - 1) {
               try {
-                await resetBrowserForRound(service, view);
+                await resetBrowserForRound(service, view, proxyEnabled);
                 await log('browser reset after failed round');
                 await wait(500);
               } catch (resetErr) {

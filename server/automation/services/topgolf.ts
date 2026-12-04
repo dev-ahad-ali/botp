@@ -12,7 +12,7 @@ const sleepStoppable = async (ms: number, stop: () => boolean) => {
   if (stop()) throw new Error('Stopped');
 };
 
-const pause = (stop: () => boolean) => sleepStoppable(400, stop);
+const pause = (stop: () => boolean, proxyEnabled = false) => sleepStoppable(proxyEnabled ? 10_000 : 400, stop);
 const STEP_WAIT_MS = 5_000;
 
 const AT_STAGE = `(stage) => {
@@ -153,7 +153,7 @@ export const topgolfService: AutomationService = {
   },
 
   async run(ctx) {
-    const { view, number, log, stop } = ctx;
+    const { view, proxyEnabled, stepPause, number, log, stop } = ctx;
 
     // The environment can be applied after the previous reset, so confirm the page
     // and any verification challenge are settled before inspecting the phone form.
@@ -169,6 +169,7 @@ export const topgolfService: AutomationService = {
       await view.goto(this.startUrl);
       await waitForStage(view, 'phone', stop);
     }
+    if (proxyEnabled) await stepPause(10_000);
     await pause(stop);
 
     const phone = fullNumber(number);
@@ -209,5 +210,6 @@ export const topgolfService: AutomationService = {
       timeoutMs: 90_000,
       settleMs: STEP_WAIT_MS,
     });
+    if (proxyEnabled) await stepPause(10_000);
   },
 };

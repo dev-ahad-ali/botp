@@ -9,6 +9,8 @@ let top = 120;
 let siteUrl = '';
 let startUrl = '';
 let sessionId = 0;
+let loadFailures = 0;
+const MAX_AUTO_RELOADS = 2;
 
 export function setMainWindow(window: BrowserWindow) {
   win = window;
@@ -39,12 +41,49 @@ async function ensureView() {
     };
     view.webContents.on('did-navigate', track);
     view.webContents.on('did-navigate-in-page', track);
+    view.webContents.on('did-finish-load', () => {
+      loadFailures = 0;
+    });
+    view.webContents.on('did-fail-load', (_e, code, _desc, url, isMainFrame) => {
+      if (!isMainFrame || code === -3 || !view) return; // -3 = ERR_ABORTED
+      if (loadFailures >= MAX_AUTO_RELOADS) return;
+      const target = url && /^https?:/i.test(url) ? url : siteUrl || startUrl;
+      if (!target) return;
+      loadFailures += 1;
+      const delay = LOAD_RETRY_DELAY_MS * loadFailures;
+      console.warn(`[service-view] load failed (${code}) for ${url}; retry ${loadFailures}/${MAX_AUTO_RELOADS} in ${delay}ms`);
+      setTimeout(() => {
+        if (!view) return;
+        void view.webContents.loadURL(target).catch((err) => {
+          console.warn('[service-view] auto-reload failed', err);
+        });
+      }, delay);
+    });
   }
   return view;
 }
 
+const LOAD_RETRIES = 2;
+const LOAD_RETRY_DELAY_MS = 2_000;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 function isAbortError(error: unknown) {
   return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: string }).code === 'ERR_ABORTED';
+}
+
+async function loadWithRetry(wc: Electron.WebContents, url: string) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= LOAD_RETRIES; attempt++) {
+    try {
+      await wc.loadURL(url);
+      return;
+    } catch (error) {
+      if (isAbortError(error)) return;
+      lastError = error;
+      if (attempt < LOAD_RETRIES) await sleep(LOAD_RETRY_DELAY_MS * (attempt + 1));
+    }
+  }
+  throw lastError;
 }
 
 /** Loads a URL without attaching the view. Used by the automation engine. */
@@ -53,12 +92,7 @@ export async function openSite(url: string) {
   const current = await ensureView();
   const currentUrl = current.webContents.getURL();
   if (currentUrl === url || siteUrl === url) return current;
-  try {
-    await current.webContents.loadURL(url);
-  } catch (error) {
-    // Redirects or a superseding navigation can abort an in-flight load.
-    if (!isAbortError(error)) throw error;
-  }
+  await loadWithRetry(current.webContents, url);
   siteUrl = url;
   return current;
 }
@@ -96,6 +130,7 @@ export async function resetSession() {
   const old = view;
   view = null;
   siteUrl = '';
+  loadFailures = 0;
   sessionId += 1;
   old?.webContents.close();
 }
@@ -124,11 +159,7 @@ export async function reset() {
   if (!startUrl) return;
   const current = await ensureView();
   // Always reload: the form may still be on the start URL after an in-page navigation.
-  try {
-    await current.webContents.loadURL(startUrl);
-  } catch (error) {
-    if (!isAbortError(error)) throw error;
-  }
+  await loadWithRetry(current.webContents, startUrl);
   siteUrl = startUrl;
   win?.webContents.send('serviceSite:url', startUrl);
 }

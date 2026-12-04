@@ -16,7 +16,7 @@ const sleepStoppable = async (ms: number, stop: () => boolean) => {
   if (stop()) throw new Error('Stopped');
 };
 
-const pause = (stop: () => boolean) => sleepStoppable(400, stop);
+const pause = (stop: () => boolean, proxyEnabled = false) => sleepStoppable(proxyEnabled ? 10_000 : 400, stop);
 
 /** OpenAI form 1 must settle for a few seconds before the next phone attempt. */
 const FORM1_SETTLE_MS = 5_000;
@@ -150,21 +150,22 @@ export const openaiService: AutomationService = {
 
   async waitForStart(view, stop, timeoutMs) {
     await waitForStage(view, 'start', stop, timeoutMs ?? 90_000);
-    // Form 1 has a CAPTCHA/session token that needs a moment before the next attempt.
     await sleepStoppable(FORM1_SETTLE_MS, stop);
   },
 
   async run(ctx): Promise<OpenAIOutcome | void> {
-    const { view, password, number, getNumber, log, stop } = ctx;
+    const { view, proxyEnabled, stepPause, password, number, getNumber, log, stop } = ctx;
 
     await view.goto(this.startUrl);
     await waitForStage(view, 'start', stop, 90_000);
+    if (proxyEnabled) await stepPause(10_000);
     await pause(stop);
     if (!await view.evaluate<boolean>(CLICK_PHONE)) throw new Error('OpenAI: Continue with phone button not found');
     await log('continue with phone clicked');
     await pause(stop);
 
     await waitForStage(view, 'phone', stop, 90_000);
+    if (proxyEnabled) await stepPause(10_000);
     await pause(stop);
 
     const digits = (value: string) => (value || '').replace(/\D/g, '');
@@ -182,6 +183,7 @@ export const openaiService: AutomationService = {
         throw new Error('OpenAI: full phone number was not entered');
       }
       await log(`${label}: full number entered: ${fullNumber} (country auto-detected by OpenAI)`);
+      if (proxyEnabled) await stepPause(10_000);
       if (!await view.evaluate<boolean>(SUBMIT_PHONE)) throw new Error('OpenAI: phone continue button not found');
       await log(`${label}: phone submitted: ${fullNumber}`);
     };
@@ -215,6 +217,7 @@ export const openaiService: AutomationService = {
       const retry = await getNumber();
       if (stop()) return;
       await pause(stop);
+      if (proxyEnabled) await stepPause(10_000);
       await submitPhone(retry, 'phone retry');
     }
 
