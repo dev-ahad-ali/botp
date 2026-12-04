@@ -237,7 +237,7 @@ export const twilioService: AutomationService = {
       await pause();
       // The phone form can be temperamental; give it a moment before each submission.
       await sleepStoppable(BEFORE_NUMBER_SUBMIT_MS, stop);
-      if (proxyEnabled) await stepPause(10_000);
+      if (proxyEnabled) await stepPause(25_000);
       if (!await view.evaluate<boolean>(SUBMIT_PHONE)) throw new Error(`Twilio: ${label} send SMS button not found`);
       await log(`${label}: phone submitted: ${next.phone}`, { selectedCountry });
     };
@@ -246,7 +246,7 @@ export const twilioService: AutomationService = {
 
     await view.goto(this.startUrl);
     await waitForStage(view, 'signup', stop, 90_000);
-    if (proxyEnabled) await stepPause(10_000);
+    if (proxyEnabled) await stepPause(25_000);
     await pause();
 
     let read = await view.evaluate<typeof fields & { terms: boolean }>(READ_SIGNUP);
@@ -261,14 +261,14 @@ export const twilioService: AutomationService = {
     if (stop()) return;
     await sleepStoppable(SIGNUP_CAPTCHA_WAIT_MS, stop);
     if (stop()) return;
-    if (proxyEnabled) await stepPause(10_000);
+    if (proxyEnabled) await stepPause(25_000);
     if (!await view.evaluate<boolean>(SUBMIT_SIGNUP)) throw new Error('Twilio: signup submit button not found');
     await log('signup form submitted', read);
     await pause();
 
     await waitForStage(view, 'email', stop, 90_000);
     if (stop()) return;
-    if (proxyEnabled) await stepPause(10_000);
+    if (proxyEnabled) await stepPause(25_000);
     await pause();
     await log('waiting for email verification code');
     const code = await getCode();
@@ -278,14 +278,14 @@ export const twilioService: AutomationService = {
     await pause();
     if ((await view.evaluate<string>(READ_CODE)) !== code) throw new Error('Twilio: code was not entered');
     await pause();
-    if (proxyEnabled) await stepPause(10_000);
+    if (proxyEnabled) await stepPause(25_000);
     if (!await view.evaluate<boolean>(SUBMIT_CODE)) throw new Error('Twilio: verify button not found');
     await log(`email code submitted: ${code}`);
     await pause();
 
     await waitForStage(view, 'phone', stop, 90_000);
     if (stop()) return;
-    if (proxyEnabled) await stepPause(10_000);
+    if (proxyEnabled) await stepPause(25_000);
     await pause();
 
     // Form-3: submit the first number, then try three fresh numbers one at a time.
@@ -315,20 +315,20 @@ export const twilioService: AutomationService = {
     await view.goto(LOGIN_URL);
     await waitForStage(view, 'login-email', stop, 90_000);
     if (stop()) return;
-    if (proxyEnabled) await stepPause(10_000);
+    if (proxyEnabled) await stepPause(25_000);
     await pause();
     await view.evaluate<boolean>(FILL_LOGIN_EMAIL, { email });
     await pause();
     if ((await view.evaluate<string>(READ_LOGIN_EMAIL)) !== email) throw new Error('Twilio: login email was not entered');
     await pause();
-    if (proxyEnabled) await stepPause(10_000);
+    if (proxyEnabled) await stepPause(25_000);
     if (!await view.evaluate<boolean>(SUBMIT_LOGIN_EMAIL)) throw new Error('Twilio: login continue button not found');
     await log(`login email submitted: ${email}`);
     await pause();
 
     await waitForStage(view, 'login-password', stop, 90_000);
     if (stop()) return;
-    if (proxyEnabled) await stepPause(10_000);
+    if (proxyEnabled) await stepPause(25_000);
     await pause();
     await log(`login password form reached; waiting ${LOGIN_CAPTCHA_WAIT_MS / 1000}s for CAPTCHA`);
     await sleepStoppable(LOGIN_CAPTCHA_WAIT_MS, stop);
@@ -336,7 +336,7 @@ export const twilioService: AutomationService = {
     await pause();
     if ((await view.evaluate<string>(READ_LOGIN_PASSWORD)) !== password) throw new Error('Twilio: login password was not entered');
     await pause();
-    if (proxyEnabled) await stepPause(10_000);
+    if (proxyEnabled) await stepPause(25_000);
     if (!await view.evaluate<boolean>(SUBMIT_LOGIN_PASSWORD)) throw new Error('Twilio: login password continue button not found');
     await log('login password submitted');
     await pause();
@@ -344,7 +344,7 @@ export const twilioService: AutomationService = {
     // After logging in, form-3 is shown again: try two more fresh numbers.
     await waitForStage(view, 'phone', stop, 90_000);
     if (stop()) return;
-    if (proxyEnabled) await stepPause(10_000);
+    if (proxyEnabled) await stepPause(25_000);
     await pause();
 
     tooManyAttempts = await hasTooManyAttempts();

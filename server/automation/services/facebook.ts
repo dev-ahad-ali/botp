@@ -13,7 +13,7 @@ const sleepStoppable = async (ms: number, stop: () => boolean) => {
   if (stop()) throw new Error('Stopped');
 };
 
-const pause = (stop: () => boolean, proxyEnabled = false) => sleepStoppable(proxyEnabled ? 10_000 : 350, stop);
+const pause = (stop: () => boolean, proxyEnabled = false) => sleepStoppable(proxyEnabled ? 25_000 : 350, stop);
 const STEP_WAIT_MS = 5_000;
 const MAX_NUMBER_RETRIES = 5;
 
@@ -461,7 +461,7 @@ export const facebookService: AutomationService = {
       await view.goto(this.startUrl);
       await waitForStage(view, 'form', stop);
     }
-    if (proxyEnabled) await stepPause(10_000);
+    if (proxyEnabled) await stepPause(25_000);
 
     let currentNumber: NumberInfo = number;
     let mobile = fullNumber(currentNumber);
@@ -521,7 +521,7 @@ export const facebookService: AutomationService = {
           timeoutMs: 90_000,
           settleMs: STEP_WAIT_MS,
         });
-        if (proxyEnabled) await stepPause(10_000);
+        if (proxyEnabled) await stepPause(25_000);
         return;
       }
 
@@ -542,7 +542,7 @@ export const facebookService: AutomationService = {
 
       await view.evaluate(FILL_MOBILE_AND_PASSWORD, { mobile, password });
       await pause(stop);
-      if (proxyEnabled) await stepPause(10_000);
+      if (proxyEnabled) await stepPause(25_000);
       if (outcome.waitMs > 0) {
         await log(`waiting ${outcome.waitMs / 1000}s before retrying with new number`);
         await sleepStoppable(outcome.waitMs, stop);

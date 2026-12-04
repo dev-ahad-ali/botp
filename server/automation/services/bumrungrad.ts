@@ -13,7 +13,7 @@ const sleepStoppable = async (ms: number, stop: () => boolean) => {
   if (stop()) throw new Error('Stopped');
 };
 
-const pause = (stop: () => boolean, proxyEnabled = false) => sleepStoppable(proxyEnabled ? 10_000 : 400, stop);
+const pause = (stop: () => boolean, proxyEnabled = false) => sleepStoppable(proxyEnabled ? 25_000 : 400, stop);
 
 /** After submit/code-screen transition and after returning to base URL. */
 const STEP_WAIT_MS = 5_000;
@@ -110,7 +110,7 @@ export const bumrungradService: AutomationService = {
 
     await view.goto(this.startUrl);
     await waitForStage(view, 'phone', stop, 90_000);
-    if (proxyEnabled) await stepPause(10_000);
+    if (proxyEnabled) await stepPause(25_000);
     await pause(stop);
 
     const dialCode = number.dialCode
@@ -132,7 +132,7 @@ export const bumrungradService: AutomationService = {
     await log(`full number entered: ${fullNumber} (country auto-detected by site)`);
 
     // The continue/send-code button can stay disabled briefly while validation runs.
-    const submitDeadline = Date.now() + 10_000;
+    const submitDeadline = Date.now() + 25_000;
     let submitted = false;
     while (Date.now() < submitDeadline) {
       if (stop()) return;
@@ -152,7 +152,7 @@ export const bumrungradService: AutomationService = {
       timeoutMs: 90_000,
       settleMs: STEP_WAIT_MS,
     });
-    if (proxyEnabled) await stepPause(10_000);
+    if (proxyEnabled) await stepPause(25_000);
     if (stop()) return;
 
     // Return to the base URL and wait for the phone form before the next round.
@@ -164,6 +164,6 @@ export const bumrungradService: AutomationService = {
       timeoutMs: 90_000,
       settleMs: STEP_WAIT_MS,
     });
-    if (proxyEnabled) await stepPause(10_000);
+    if (proxyEnabled) await stepPause(25_000);
   },
 };

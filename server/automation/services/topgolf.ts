@@ -12,7 +12,7 @@ const sleepStoppable = async (ms: number, stop: () => boolean) => {
   if (stop()) throw new Error('Stopped');
 };
 
-const pause = (stop: () => boolean, proxyEnabled = false) => sleepStoppable(proxyEnabled ? 10_000 : 400, stop);
+const pause = (stop: () => boolean, proxyEnabled = false) => sleepStoppable(proxyEnabled ? 25_000 : 400, stop);
 const STEP_WAIT_MS = 5_000;
 
 const AT_STAGE = `(stage) => {
@@ -169,7 +169,7 @@ export const topgolfService: AutomationService = {
       await view.goto(this.startUrl);
       await waitForStage(view, 'phone', stop);
     }
-    if (proxyEnabled) await stepPause(10_000);
+    if (proxyEnabled) await stepPause(25_000);
     await pause(stop);
 
     const phone = fullNumber(number);
@@ -188,7 +188,7 @@ export const topgolfService: AutomationService = {
       autoCountry: state.country || null,
     });
 
-    const submitDeadline = Date.now() + 10_000;
+    const submitDeadline = Date.now() + 25_000;
     let submitted = false;
     while (Date.now() < submitDeadline) {
       if (stop()) return;
@@ -210,6 +210,6 @@ export const topgolfService: AutomationService = {
       timeoutMs: 90_000,
       settleMs: STEP_WAIT_MS,
     });
-    if (proxyEnabled) await stepPause(10_000);
+    if (proxyEnabled) await stepPause(25_000);
   },
 };
