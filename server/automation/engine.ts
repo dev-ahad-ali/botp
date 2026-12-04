@@ -15,6 +15,7 @@ import type { AutomationEvent, AutomationService, ServiceView } from './types';
 /** Each service runs this many attempts before the browser is reset and the next service starts. */
 const SERVICE_BATCH_SIZE = 5;
 const BROWSER_RESET_PAUSE_MS = 90_000;
+const ROUND_MAX_RETRIES = 3;
 
 let running = false;
 let shouldStop = false;
@@ -64,9 +65,19 @@ async function resetBrowserForRound(service: AutomationService, view: ServiceVie
   await service.waitForStart?.(view, () => shouldStop, 90_000, proxyEnabled);
 }
 
-const isProxyEnabled = (cfg: Record<string, string>) =>
-  ['1', 'true', 'yes', 'on'].includes((cfg.browser_proxy_enabled || '').trim().toLowerCase()) &&
-  !!(cfg.browser_proxy_rules || '').trim();
+const isEnvEnabled = (cfg: Record<string, string>, serviceKey?: string) => {
+  const raw = (cfg.browser_env_services || cfg.browser_proxy_services || '').trim();
+  if (!raw) return true; // empty = all services
+  if (raw === 'none') return false;
+  if (!serviceKey) return true;
+  return raw.split(',').map((s) => s.trim()).filter(Boolean).includes(serviceKey);
+};
+
+const isProxyEnabled = (cfg: Record<string, string>, serviceKey?: string) => {
+  const enabled = ['1', 'true', 'yes', 'on'].includes((cfg.browser_proxy_enabled || '').trim().toLowerCase());
+  if (!enabled || !(cfg.browser_proxy_rules || '').trim()) return false;
+  return isEnvEnabled(cfg, serviceKey);
+};
 
 export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
   if (running) return;
@@ -79,8 +90,12 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
   emit({ type: 'status', running: true });
   emit({ type: 'stage', stage: 'signup' });
 
+  let fatalRetryCount = 0;
+  let singleServiceMode = false;
+  while (!shouldStop) {
   try {
     const cfg = await getConfig();
+    fatalRetryCount = 0;
 
     // Checkbox selection supports one or many services. `selected_service` is kept as a
     // backwards-compatible single-service fallback for older saved settings.
@@ -101,6 +116,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
     for (const key of uniqueKeys) if (!orderedKeys.includes(key)) orderedKeys.push(key);
     const services = orderedKeys.map((key) => SERVICES[key]).filter(Boolean);
     if (!services.length) throw new Error('No automation services are available');
+    singleServiceMode = services.length === 1;
 
     const ranges = await prisma.range.findMany({ where: { enabled: true }, orderBy: { sortOrder: 'asc' } });
     if (!ranges.length) throw new Error('No ranges configured');
@@ -149,7 +165,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
         };
 
         // Start this service batch from a clean form (or fresh session for per-round reset services).
-        const proxyEnabled = isProxyEnabled(cfg);
+        const proxyEnabled = isProxyEnabled(cfg, service.key);
         if (service.resetBrowserPerRound && attempt === 0) {
           await resetBrowserForRound(service, view, proxyEnabled);
         } else {
@@ -170,177 +186,221 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
         }
         if (shouldStop) break;
 
+        let serviceFailedExhausted = false;
         for (let round = 0; round < SERVICE_BATCH_SIZE; round++) {
           if (shouldStop) break;
 
-          // One sticky proxy session per automation round. The session ID is injected
-          // into {session} placeholders in browser_proxy_rules by buildBrowserEnvironment.
-          const proxySession = newProxySession();
-
-          const index = rangeIndex.get(service.key) ?? 0;
-          const range = rotation[index % rotation.length];
-          rangeIndex.set(service.key, index + 1);
-
-          if (usesTempMail) {
-            if (round > 0) {
-              emit({ type: 'focus', tab: 'tempsite' });
-              address = await stoppable(tempMail.freshAddress(address));
-              emit({ type: 'temp:address', address });
-            }
-            if (shouldStop) break;
-          }
-
-          emit({ type: 'focus', tab: 'service' });
-          emit({ type: 'stage', stage: 'signup' });
-          const run = await prisma.run.create({
-            data: {
-              serviceKey: service.key,
-              rangeId: range.id,
-              providerId: usesTempMail && provider ? provider.id : null,
-              status: 'running',
-            },
-          });
-
-          const log = async (message: string, data?: unknown) => {
-            await prisma.runLog.create({
-              data: { runId: run.id, level: 'info', message, data: data === undefined ? null : JSON.stringify(data) },
-            });
-            emit({ type: 'log', runId: run.id, message, data });
-          };
-
-          attempt += 1;
-          emit({
-            type: 'run:start',
-            runId: run.id,
-            service: service.name,
-            range: range.display,
-            pkg: usesTempMail && provider ? provider.adapterKey : service.key,
-          });
-          if (usesTempMail && provider) await log(`temp-mail site: ${provider.name} (${address})`);
-
-          try {
-            const number = await stoppable(getNumber({ url: cfg.number_api_url, headerRaw: cfg.number_api_header, rid: range.prefix }));
-            if (shouldStop) throw new Error('Stopped');
-            await log(`phone fetched: ${number.phone}`, { country: number.country, countryCode: number.countryCode, dialCode: number.dialCode });
-            emit({
-              type: 'run:info',
-              runId: run.id,
-              phone: number.phone,
-              email: usesTempMail ? address : undefined,
-              range: range.display,
-            });
-
-            // Apply the number's country environment to all embedded views before the
-            // service form is submitted. Missing flags clear any previous overrides.
-            const { environment, profile } = buildBrowserEnvironment(cfg, number, proxySession);
-            try {
-              await stoppable(applyBrowserEnvironment(environment));
-              const activeSessionId = environment.proxyCredentials?.password.match(/_session-([A-Za-z0-9]{6,10})/i)?.[1] ?? null;
-              await log('browser environment applied', {
-                country: number.country || profile?.name || null,
-                timezone: environment.timezoneId || null,
-                locale: environment.locale || null,
-                geolocation: environment.geolocation ? 'set' : null,
-                proxy: environment.proxyRules ? 'configured' : null,
-                proxySession: activeSessionId,
-                webrtcGuard: environment.webrtcGuard ? 'enabled' : null,
-              });
-            } catch (err) {
-              if (shouldStop) throw err;
-              const message = err instanceof Error ? err.message : String(err);
-              await log(`browser environment failed: ${message}`);
-            }
-
-            const stepPause = async (baseMs = 400) => {
-              await wait(baseMs);
-            };
-            const outcome = await service.run({
-              view,
-              proxyEnabled,
-              stepPause,
-              email: address,
-              password: randomPassword(16),
-              firstName: randomFirstName(),
-              lastName: randomLastName(),
-              number,
-              rangeDisplay: range.display,
-              getNumber: async () => {
-                const retry = await stoppable(getNumber({ url: cfg.number_api_url, headerRaw: cfg.number_api_header, rid: range.prefix }));
-                if (shouldStop) throw new Error('Stopped');
-                await log(`retry phone fetched: ${retry.phone}`, {
-                  country: retry.country,
-                  countryCode: retry.countryCode,
-                  dialCode: retry.dialCode,
-                });
-                return retry;
-              },
-              getCode: async () => {
-                if (!usesTempMail) throw new Error('This service does not use email verification');
-                emit({ type: 'stage', stage: 'email-code' });
-                emit({ type: 'focus', tab: 'tempsite' });
-                const found = await stoppable(tempMail.waitForTwilioCode(180_000));
-                if (shouldStop) throw new Error('Stopped');
-                emit({ type: 'temp:code', code: found.code });
-                await log(`verification code: ${found.code}`);
-                emit({ type: 'focus', tab: 'service' });
-                return found.code;
-              },
-              log,
-              stop: () => shouldStop,
-            });
-
-            if (shouldStop) throw new Error('Stopped');
-            const completed = outcome === 'failed-to-create-account' ? 'failed-to-create-account' : 'success';
-            await prisma.run.update({
-              where: { id: run.id },
-              data: {
-                status: completed === 'success' ? 'success' : 'failed',
-                endedAt: new Date(),
-                error: completed === 'failed-to-create-account' ? 'Failed to create account' : null,
-              },
-            });
-            emit({
-              type: 'run:done',
-              runId: run.id,
-              status: completed === 'success' ? 'success' : 'failed',
-              error: completed === 'failed-to-create-account' ? 'Failed to create account' : undefined,
-            });
-            emit({ type: 'stage', stage: 'done' });
-            if (!shouldStop && !(service.resetBrowserPerRound && round === SERVICE_BATCH_SIZE - 1)) {
+          let roundOk = false;
+          let roundRetries = 0;
+          while (!shouldStop && !roundOk && roundRetries <= ROUND_MAX_RETRIES) {
+            const isRetry = roundRetries > 0;
+            if (isRetry) {
+              emit({ type: 'log', runId: 0, message: `${service.name}: retrying round ${round + 1}/${SERVICE_BATCH_SIZE} (attempt ${roundRetries + 1}/${ROUND_MAX_RETRIES + 1})` });
               try {
+                await resetBrowserViews();
+                await wait(1500);
+                const proxyEnabledRetry = isProxyEnabled(cfg, service.key);
                 if (service.resetBrowserPerRound) {
-                  await resetBrowserForRound(service, view, proxyEnabled);
-                  await log('browser reset to signup form');
+                  await resetBrowserForRound(service, view, proxyEnabledRetry);
                 } else {
-                  await resetService(service, view, proxyEnabled);
-                  await log('service reset to signup form');
+                  await resetService(service, view, proxyEnabledRetry);
                 }
-                await wait(500);
-              } catch (err) {
-                if (shouldStop) break;
-                const message = err instanceof Error ? err.message : String(err);
-                await log(`service reset failed: ${message}`);
-              }
-            }
-          } catch (err) {
-            const message = err instanceof Error ? err.message : String(err);
-            const status = shouldStop ? 'stopped' : 'failed';
-            await prisma.run.update({
-              where: { id: run.id },
-              data: { status, endedAt: new Date(), error: message },
-            });
-            emit({ type: 'run:done', runId: run.id, status, error: message });
-            if (!shouldStop && service.resetBrowserPerRound && round < SERVICE_BATCH_SIZE - 1) {
-              try {
-                await resetBrowserForRound(service, view, proxyEnabled);
-                await log('browser reset after failed round');
-                await wait(500);
+                if (usesTempMail && provider) {
+                  emit({ type: 'focus', tab: 'tempsite' });
+                  address = await stoppable(tempMail.freshAddress(address));
+                  emit({ type: 'temp:address', address });
+                }
               } catch (resetErr) {
                 if (shouldStop) break;
-                const resetMessage = resetErr instanceof Error ? resetErr.message : String(resetErr);
-                await log(`browser reset failed: ${resetMessage}`);
+                const rm = resetErr instanceof Error ? resetErr.message : String(resetErr);
+                emit({ type: 'log', runId: 0, message: `${service.name}: retry reset failed: ${rm}` });
+                roundRetries++;
+                continue;
               }
             }
+
+            // One sticky proxy session per automation round attempt.
+            const proxySession = newProxySession();
+            const proxyEnabled = isProxyEnabled(cfg, service.key);
+
+            const index = rangeIndex.get(service.key) ?? 0;
+            const range = rotation[index % rotation.length];
+            // Advance rotation only on first attempt of this round; retries keep same slot? No - advance to avoid stuck number/range.
+            rangeIndex.set(service.key, index + 1);
+
+            if (usesTempMail && !isRetry) {
+              if (round > 0) {
+                emit({ type: 'focus', tab: 'tempsite' });
+                address = await stoppable(tempMail.freshAddress(address));
+                emit({ type: 'temp:address', address });
+              }
+              if (shouldStop) break;
+            }
+
+            emit({ type: 'focus', tab: 'service' });
+            emit({ type: 'stage', stage: 'signup' });
+            const run = await prisma.run.create({
+              data: {
+                serviceKey: service.key,
+                rangeId: range.id,
+                providerId: usesTempMail && provider ? provider.id : null,
+                status: 'running',
+              },
+            });
+
+            const log = async (message: string, data?: unknown) => {
+              await prisma.runLog.create({
+                data: { runId: run.id, level: 'info', message, data: data === undefined ? null : JSON.stringify(data) },
+              });
+              emit({ type: 'log', runId: run.id, message, data });
+            };
+
+            attempt += 1;
+            emit({
+              type: 'run:start',
+              runId: run.id,
+              service: service.name,
+              range: range.display,
+              pkg: usesTempMail && provider ? provider.adapterKey : service.key,
+            });
+            if (usesTempMail && provider) await log(`temp-mail site: ${provider.name} (${address})`);
+
+            try {
+              const number = await stoppable(getNumber({ url: cfg.number_api_url, headerRaw: cfg.number_api_header, rid: range.prefix }));
+              if (shouldStop) throw new Error('Stopped');
+              await log(`phone fetched: ${number.phone}`, { country: number.country, countryCode: number.countryCode, dialCode: number.dialCode });
+              emit({
+                type: 'run:info',
+                runId: run.id,
+                phone: number.phone,
+                email: usesTempMail ? address : undefined,
+                range: range.display,
+              });
+
+              const { environment, profile } = buildBrowserEnvironment(cfg, number, proxySession, service.key);
+              try {
+                await stoppable(applyBrowserEnvironment(environment));
+                const activeSessionId = environment.proxyCredentials?.password.match(/_session-([A-Za-z0-9]{6,10})/i)?.[1] ?? null;
+                await log('browser environment applied', {
+                  country: number.country || profile?.name || null,
+                  timezone: environment.timezoneId || null,
+                  locale: environment.locale || null,
+                  geolocation: environment.geolocation ? 'set' : null,
+                  proxy: environment.proxyRules ? 'configured' : null,
+                  proxySession: activeSessionId,
+                  webrtcGuard: environment.webrtcGuard ? 'enabled' : null,
+                });
+              } catch (err) {
+                if (shouldStop) throw err;
+                const message = err instanceof Error ? err.message : String(err);
+                await log(`browser environment failed: ${message}`);
+              }
+
+              const stepPause = async (baseMs = 400) => {
+                await wait(baseMs);
+              };
+              const outcome = await service.run({
+                view,
+                proxyEnabled,
+                stepPause,
+                email: address,
+                password: randomPassword(16),
+                firstName: randomFirstName(),
+                lastName: randomLastName(),
+                number,
+                rangeDisplay: range.display,
+                getNumber: async () => {
+                  const retry = await stoppable(getNumber({ url: cfg.number_api_url, headerRaw: cfg.number_api_header, rid: range.prefix }));
+                  if (shouldStop) throw new Error('Stopped');
+                  await log(`retry phone fetched: ${retry.phone}`, {
+                    country: retry.country,
+                    countryCode: retry.countryCode,
+                    dialCode: retry.dialCode,
+                  });
+                  return retry;
+                },
+                getCode: async () => {
+                  if (!usesTempMail) throw new Error('This service does not use email verification');
+                  emit({ type: 'stage', stage: 'email-code' });
+                  emit({ type: 'focus', tab: 'tempsite' });
+                  const found = await stoppable(tempMail.waitForTwilioCode(180_000));
+                  if (shouldStop) throw new Error('Stopped');
+                  emit({ type: 'temp:code', code: found.code });
+                  await log(`verification code: ${found.code}`);
+                  emit({ type: 'focus', tab: 'service' });
+                  return found.code;
+                },
+                log,
+                stop: () => shouldStop,
+              });
+
+              if (shouldStop) throw new Error('Stopped');
+              const completed = outcome === 'failed-to-create-account' ? 'failed-to-create-account' : 'success';
+              await prisma.run.update({
+                where: { id: run.id },
+                data: {
+                  status: completed === 'success' ? 'success' : 'failed',
+                  endedAt: new Date(),
+                  error: completed === 'failed-to-create-account' ? 'Failed to create account' : null,
+                },
+              });
+              emit({
+                type: 'run:done',
+                runId: run.id,
+                status: completed === 'success' ? 'success' : 'failed',
+                error: completed === 'failed-to-create-account' ? 'Failed to create account' : undefined,
+              });
+              emit({ type: 'stage', stage: 'done' });
+              roundOk = true;
+              if (!shouldStop && !(service.resetBrowserPerRound && round === SERVICE_BATCH_SIZE - 1)) {
+                try {
+                  if (service.resetBrowserPerRound) {
+                    await resetBrowserForRound(service, view, proxyEnabled);
+                    await log('browser reset to signup form');
+                  } else {
+                    await resetService(service, view, proxyEnabled);
+                    await log('service reset to signup form');
+                  }
+                  await wait(500);
+                } catch (err) {
+                  if (shouldStop) break;
+                  const message = err instanceof Error ? err.message : String(err);
+                  await log(`service reset failed: ${message}`);
+                }
+              }
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              const status = shouldStop ? 'stopped' : 'failed';
+              await prisma.run.update({
+                where: { id: run.id },
+                data: { status, endedAt: new Date(), error: message },
+              });
+              emit({ type: 'run:done', runId: run.id, status, error: message });
+              if (shouldStop) break;
+              roundRetries++;
+              if (roundRetries > ROUND_MAX_RETRIES) {
+                emit({ type: 'log', runId: 0, message: `${service.name}: round ${round + 1} failed after ${ROUND_MAX_RETRIES + 1} attempts: ${message}` });
+                emit({ type: 'run:notify-failed', runId: run.id, service: service.name, error: message });
+                serviceFailedExhausted = true;
+              } else {
+                await log(`round failed, will retry (${roundRetries}/${ROUND_MAX_RETRIES}): ${message}`);
+              }
+            }
+          }
+          if (shouldStop || serviceFailedExhausted) break;
+        }
+
+        if (serviceFailedExhausted && !shouldStop) {
+          if (services.length > 1) {
+            emit({ type: 'log', runId: 0, message: `${service.name}: exhausted retries; moving to next service after browser reset` });
+            await resetBrowserViews().catch(() => undefined);
+            await wait(BROWSER_RESET_PAUSE_MS);
+            continue;
+          } else {
+            emit({ type: 'log', runId: 0, message: `${service.name}: exhausted retries; single service selected, stopping automation` });
+            shouldStop = true;
+            stopSignal.resolve();
+            break;
           }
         }
 
@@ -359,16 +419,28 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    if (shouldStop) break;
+    fatalRetryCount++;
     emit({ type: 'log', runId: 0, message: `automation error: ${message}` });
-  } finally {
-    await serviceView.reset().catch(() => undefined);
-    tempMail.closeAll();
-    running = false;
-    emit({ type: 'stage', stage: 'idle' });
-    emit({ type: 'status', running: false });
-    for (const resolve of stopWaiters) resolve();
-    stopWaiters = [];
+    if (singleServiceMode && fatalRetryCount > ROUND_MAX_RETRIES) {
+      emit({ type: 'log', runId: 0, message: `automation: single service exhausted ${ROUND_MAX_RETRIES + 1} fatal retries; stopping` });
+      break;
+    }
+    emit({ type: 'log', runId: 0, message: `automation: reloading tabs and restarting (${fatalRetryCount}/${singleServiceMode ? ROUND_MAX_RETRIES + 1 : '∞'})` });
+    await resetBrowserViews().catch(() => undefined);
+    await wait(3000);
+    continue;
   }
+  break; // normal completion or manual stop
+  } // while !shouldStop
+
+  await serviceView.reset().catch(() => undefined);
+  tempMail.closeAll();
+  running = false;
+  emit({ type: 'stage', stage: 'idle' });
+  emit({ type: 'status', running: false });
+  for (const resolve of stopWaiters) resolve();
+  stopWaiters = [];
 }
 
 /** Resolves only after the run has actually unwound, so callers can safely reset the views. */

@@ -115,10 +115,25 @@ function resolveProxyConfig(
 
 const digits = (value: string) => value.replace(/\D/g, '');
 
+function envEnabledForService(cfg: Record<string, string>, serviceKey?: string) {
+  const raw = (cfg.browser_env_services || cfg.browser_proxy_services || '').trim();
+  if (!raw) return true; // empty = all services
+  if (raw === 'none') return false;
+  if (!serviceKey) return true;
+  return raw.split(',').map((s) => s.trim()).filter(Boolean).includes(serviceKey);
+}
+
+function proxyEnabledForService(cfg: Record<string, string>, serviceKey?: string) {
+  const enabled = ['1', 'true', 'yes', 'on'].includes((cfg.browser_proxy_enabled || '').trim().toLowerCase());
+  if (!enabled || !(cfg.browser_proxy_rules || '').trim()) return false;
+  return envEnabledForService(cfg, serviceKey);
+}
+
 export function buildBrowserEnvironment(
   cfg: Record<string, string>,
   number?: NumberInfo | null,
   sessionId = newProxySession(),
+  serviceKey?: string,
 ) {
   const profile = number
     ? resolveCountryProfile({
@@ -131,6 +146,10 @@ export function buildBrowserEnvironment(
 
   const environment: BrowserEnvironment = {};
 
+  if (!envEnabledForService(cfg, serviceKey)) {
+    return { environment, profile };
+  }
+
   if (flag(cfg.browser_timezone_enabled) && profile) {
     environment.timezoneId = profile.timezone;
   }
@@ -140,7 +159,7 @@ export function buildBrowserEnvironment(
   if (flag(cfg.browser_geolocation_enabled) && profile) {
     environment.geolocation = { latitude: profile.latitude, longitude: profile.longitude };
   }
-  if (flag(cfg.browser_proxy_enabled)) {
+  if (proxyEnabledForService(cfg, serviceKey)) {
     const proxy = resolveProxyConfig(cfg.browser_proxy_rules || '', profile, number ?? null, sessionId);
     if (proxy.proxyRules) environment.proxyRules = proxy.proxyRules;
     if (proxy.credentials) environment.proxyCredentials = proxy.credentials;
