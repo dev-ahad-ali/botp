@@ -13,7 +13,7 @@ const sleepStoppable = async (ms: number, stop: () => boolean) => {
   if (stop()) throw new Error('Stopped');
 };
 
-const pause = (stop: () => boolean, proxyEnabled = false) => sleepStoppable(proxyEnabled ? 25_000 : 350, stop);
+const pause = (stop: () => boolean, proxyEnabled = false) => sleepStoppable(proxyEnabled ? 25_000 : 10_000, stop);
 const STEP_WAIT_MS = 5_000;
 const MAX_NUMBER_RETRIES = 5;
 
@@ -474,7 +474,7 @@ export const instagramService: AutomationService = {
       await view.goto(this.startUrl);
       await waitForStage(view, 'form', stop);
     }
-    if (proxyEnabled) await stepPause(25_000);
+    await stepPause(proxyEnabled ? 25_000 : 10_000);
     await pause(stop);
 
     let currentNumber: NumberInfo = number;
@@ -508,7 +508,7 @@ export const instagramService: AutomationService = {
           timeoutMs: 90_000,
           settleMs: STEP_WAIT_MS,
         });
-        if (proxyEnabled) await stepPause(25_000);
+        await stepPause(proxyEnabled ? 25_000 : 10_000);
         return;
       }
 
@@ -534,7 +534,7 @@ export const instagramService: AutomationService = {
         await waitForStage(view, 'form', stop);
       }
       await fillRegistrationForm(view, { mobile, password, fullName, username }, stop);
-      if (proxyEnabled) await stepPause(25_000);
+      await stepPause(proxyEnabled ? 25_000 : 10_000);
       const retryWaitMs = Math.max(outcome.waitMs, STEP_WAIT_MS);
       if (retryWaitMs > 0) {
         await log(`waiting ${retryWaitMs / 1000}s before retrying with new number`);

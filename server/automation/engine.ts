@@ -14,7 +14,7 @@ import type { AutomationEvent, AutomationService, ServiceView } from './types';
 
 /** Each service runs this many attempts before the browser is reset and the next service starts. */
 const SERVICE_BATCH_SIZE = 5;
-const BROWSER_RESET_PAUSE_MS = 90_000;
+const BROWSER_RESET_PAUSE_MS = 60_000;
 const ROUND_MAX_RETRIES = 3;
 
 let running = false;
@@ -392,8 +392,13 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
 
         if (serviceFailedExhausted && !shouldStop) {
           if (services.length > 1) {
-            emit({ type: 'log', runId: 0, message: `${service.name}: exhausted retries; moving to next service after browser reset` });
+            const next = services[(services.indexOf(service) + 1) % services.length];
+            emit({ type: 'log', runId: 0, message: `${service.name}: exhausted retries; switching to ${next.name}` });
+            emit({ type: 'focus', tab: 'service' });
+            serviceView.rememberStartUrl(next.startUrl);
             await resetBrowserViews().catch(() => undefined);
+            await serviceView.openSite(next.startUrl).catch(() => undefined);
+            emit({ type: 'log', runId: 0, message: `switched service tab to ${next.name} (${next.startUrl}); waiting 60s for page/captcha load` });
             await wait(BROWSER_RESET_PAUSE_MS);
             continue;
           } else {
@@ -410,9 +415,13 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
           emit({
             type: 'log',
             runId: 0,
-            message: `${service.name}: ${SERVICE_BATCH_SIZE} rounds complete; resetting browser before ${next.name}`,
+            message: `${service.name}: ${SERVICE_BATCH_SIZE} rounds complete; switching to ${next.name}`,
           });
+          emit({ type: 'focus', tab: 'service' });
+          serviceView.rememberStartUrl(next.startUrl);
           await resetBrowserViews();
+          await serviceView.openSite(next.startUrl).catch(() => undefined);
+          emit({ type: 'log', runId: 0, message: `switched service tab to ${next.name} (${next.startUrl}); waiting 60s for page/captcha load` });
           await wait(BROWSER_RESET_PAUSE_MS);
         }
       }
