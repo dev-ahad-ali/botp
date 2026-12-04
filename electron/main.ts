@@ -160,11 +160,8 @@ function registerIpc() {
     void startAutomation((evt) => {
       win?.webContents.send('automation:event', evt);
       if (evt.type === 'run:start') currentService = evt.service;
-      if (evt.type === 'run:done' && evt.status === 'failed') {
-        notifyFailure(
-          'Automation failed',
-          `${currentService ? `${currentService}: ` : ''}${evt.error ?? `Run #${evt.runId} failed`}`,
-        );
+      if (evt.type === 'run:notify-failed') {
+        notifyFailure('Automation failed', `${evt.service}: ${evt.error}`);
       }
       if (evt.type === 'log' && evt.runId === 0 && /^automation error:/i.test(evt.message)) {
         notifyFailure('Automation error', evt.message.replace(/^automation error:\s*/i, ''));

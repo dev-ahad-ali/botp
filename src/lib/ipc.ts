@@ -35,6 +35,7 @@ export type AutomationEvent =
   | { type: 'run:start'; runId: number; service: string; range: string; pkg: string }
   | { type: 'run:info'; runId: number; phone?: string; email?: string; range?: string }
   | { type: 'run:done'; runId: number; status: 'success' | 'failed' | 'stopped'; error?: string }
+  | { type: 'run:notify-failed'; runId: number; service: string; error: string }
   | TempMailEvent;
 
 export type Api = {
