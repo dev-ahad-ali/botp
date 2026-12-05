@@ -13,6 +13,8 @@ const seedArray = (name: string) => {
 };
 
 async function main() {
+  // Remove deprecated services.
+  await prisma.service.deleteMany({ where: { key: 'topgolf' } });
   const settings = [
     { key: 'number_api_url', value: 'https://api.2oo9.cloud/MXS47FLFX0U/tness/@public/api/getnum' },
     { key: 'number_api_header', value: '' },
@@ -44,11 +46,6 @@ async function main() {
       where: { key: 'bumrungrad' },
       create: { key: 'bumrungrad', name: 'Bumrungrad', enabled: true },
       update: { name: 'Bumrungrad', enabled: true },
-    }),
-    prisma.service.upsert({
-      where: { key: 'topgolf' },
-      create: { key: 'topgolf', name: 'Topgolf', enabled: true },
-      update: { name: 'Topgolf', enabled: true },
     }),
     prisma.service.upsert({
       where: { key: 'facebook' },
