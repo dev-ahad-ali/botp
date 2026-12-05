@@ -97,7 +97,12 @@ export const deleteRange = async (id: number) => {
   });
 };
 
-export const listServices = () => prisma.service.findMany({ where: { enabled: true }, orderBy: { id: 'asc' } });
+import { SERVICES } from './automation/registry';
+
+export const listServices = async () => {
+  const services = await prisma.service.findMany({ where: { enabled: true }, orderBy: { id: 'asc' } });
+  return services.filter((service) => service.key in SERVICES);
+};
 
 export const listRuns = (limit = 20) =>
   prisma.run.findMany({
