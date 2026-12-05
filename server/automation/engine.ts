@@ -12,10 +12,22 @@ import { buildBrowserEnvironment, newProxySession } from './environment';
 import { SERVICES } from './registry';
 import type { AutomationEvent, AutomationService, ServiceView } from './types';
 
-/** Each service runs this many attempts before the browser is reset and the next service starts. */
-const SERVICE_BATCH_SIZE = 5;
+/** Defaults; per-service overrides come from config. */
+const DEFAULT_SERVICE_BATCH_SIZE = 5;
 const BROWSER_RESET_PAUSE_MS = 60_000;
 const ROUND_MAX_RETRIES = 3;
+
+const serviceRoundsKey = (serviceKey: string) => `service_rounds_${serviceKey}`;
+const serviceResetEveryKey = (serviceKey: string) => `service_reset_every_${serviceKey}`;
+
+function positiveInt(value: string | undefined, fallback: number) {
+  const n = Number((value ?? '').trim());
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+function nonNegativeInt(value: string | undefined, fallback: number) {
+  const n = Number((value ?? '').trim());
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+}
 
 let running = false;
 let shouldStop = false;
@@ -186,8 +198,15 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
         }
         if (shouldStop) break;
 
+        const serviceBatchSize = positiveInt(cfg[serviceRoundsKey(service.key)], DEFAULT_SERVICE_BATCH_SIZE);
+        // 0 = no mid-batch reset. Default: services that reset per round use 1, others 0.
+        const resetEveryRaw = cfg[serviceResetEveryKey(service.key)];
+        const resetEveryDefault = service.resetBrowserPerRound ? 1 : 0;
+        const resetEveryParsed = resetEveryRaw === undefined || resetEveryRaw.trim() === '' ? resetEveryDefault : nonNegativeInt(resetEveryRaw, resetEveryDefault);
+        const resetEvery = service.resetBrowserPerRound ? Math.max(1, resetEveryParsed) : resetEveryParsed;
+        let roundsSinceReset = 0;
         let serviceFailedExhausted = false;
-        for (let round = 0; round < SERVICE_BATCH_SIZE; round++) {
+        for (let round = 0; round < serviceBatchSize; round++) {
           if (shouldStop) break;
 
           let roundOk = false;
@@ -195,7 +214,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
           while (!shouldStop && !roundOk && roundRetries <= ROUND_MAX_RETRIES) {
             const isRetry = roundRetries > 0;
             if (isRetry) {
-              emit({ type: 'log', runId: 0, message: `${service.name}: retrying round ${round + 1}/${SERVICE_BATCH_SIZE} (attempt ${roundRetries + 1}/${ROUND_MAX_RETRIES + 1})` });
+              emit({ type: 'log', runId: 0, message: `${service.name}: retrying round ${round + 1}/${serviceBatchSize} (attempt ${roundRetries + 1}/${ROUND_MAX_RETRIES + 1})` });
               try {
                 await resetBrowserViews({ includeTempMail: usesTempMail });
                 await wait(1500);
@@ -354,15 +373,19 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
               });
               emit({ type: 'stage', stage: 'done' });
               roundOk = true;
-              if (!shouldStop && !(service.resetBrowserPerRound && round === SERVICE_BATCH_SIZE - 1)) {
+              roundsSinceReset++;
+              const isLastRound = round === serviceBatchSize - 1;
+              const shouldMidReset = !isLastRound && resetEvery > 0 && roundsSinceReset >= resetEvery;
+              if (!shouldStop && shouldMidReset) {
                 try {
-                  if (service.resetBrowserPerRound) {
+                  if (service.resetBrowserPerRound || resetEvery > 0) {
                     await resetBrowserForRound(service, view, proxyEnabled);
                     await log('browser reset to signup form');
                   } else {
                     await resetService(service, view, proxyEnabled);
                     await log('service reset to signup form');
                   }
+                  roundsSinceReset = 0;
                   await wait(500);
                 } catch (err) {
                   if (shouldStop) break;
@@ -417,7 +440,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
           emit({
             type: 'log',
             runId: 0,
-            message: `${service.name}: ${SERVICE_BATCH_SIZE} rounds complete; switching to ${next.name}`,
+            message: `${service.name}: ${serviceBatchSize} rounds complete; switching to ${next.name}`,
           });
           emit({ type: 'focus', tab: 'service' });
           serviceView.rememberStartUrl(next.startUrl);

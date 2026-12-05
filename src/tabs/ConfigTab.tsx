@@ -157,6 +157,9 @@ export default function ConfigTab({ onOpenSite }: Props) {
           )
         : scopedRanges;
 
+    const serviceRoundsKey = (serviceKey: string) => `service_rounds_${serviceKey}`;
+    const serviceResetEveryKey = (serviceKey: string) => `service_reset_every_${serviceKey}`;
+
     const save = async () => {
         try {
             const toSave: Record<string, string> = {
@@ -169,6 +172,8 @@ export default function ConfigTab({ onOpenSite }: Props) {
                 const settingKey = rangeSettingKey(key);
                 if (toSave[settingKey] === undefined)
                     toSave[settingKey] = rangeIdsFor(key).join(",");
+                toSave[serviceRoundsKey(key)] = (toSave[serviceRoundsKey(key)] ?? "5").trim() || "5";
+                toSave[serviceResetEveryKey(key)] = (toSave[serviceResetEveryKey(key)] ?? "0").trim() || "0";
             }
             await Promise.all(
                 Object.entries(toSave).map(([key, value]) => api.config.set(key, value)),
@@ -275,10 +280,43 @@ export default function ConfigTab({ onOpenSite }: Props) {
                             </label>
                         ))}
                     </div>
-                    <p className="mt-2 text-xs text-muted-foreground">
-                        Selected services run in order, 5 rounds each. A browser reset happens
-                        between services, then the cycle repeats until stopped.
-                    </p>
+                    <div className="mt-3 space-y-2 border-t border-border pt-3">
+                        <div className="text-xs text-muted-foreground">
+                            Per-service run settings (when multiple services selected).
+                        </div>
+                        {(selectedServiceKeys.length ? selectedServiceKeys : serviceKeys).map((key) => {
+                            const name = services.find((s) => s.key === key)?.name ?? key;
+                            return (
+                                <div key={key} className="grid grid-cols-[1fr_90px_90px] items-center gap-2 text-xs">
+                                    <span className="truncate font-medium">{name}</span>
+                                    <label className="flex items-center gap-1">
+                                        <span className="text-muted-foreground">Rounds</span>
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            className="w-14 rounded border border-border bg-background px-1 py-0.5 text-xs"
+                                            value={draft[serviceRoundsKey(key)] ?? "5"}
+                                            onChange={(e) => set(serviceRoundsKey(key), e.target.value)}
+                                        />
+                                    </label>
+                                    <label className="flex items-center gap-1">
+                                        <span className="text-muted-foreground">Reset/</span>
+                                        <input
+                                            type="number"
+                                            min={0}
+                                            className="w-14 rounded border border-border bg-background px-1 py-0.5 text-xs"
+                                            value={draft[serviceResetEveryKey(key)] ?? "0"}
+                                            onChange={(e) => set(serviceResetEveryKey(key), e.target.value)}
+                                            title="Reset browser after this many rounds (0 = only between services / service default)"
+                                        />
+                                    </label>
+                                </div>
+                            );
+                        })}
+                        <p className="text-[11px] text-muted-foreground">
+                            Rounds = how many runs per cycle. Reset/ = browser reset after N rounds (0 disables mid-batch reset; services like Instagram always reset per round).
+                        </p>
+                    </div>
                 </Card>
 
                 <Card title="Temp mail website">
