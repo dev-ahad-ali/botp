@@ -1,5 +1,6 @@
 import { bumrungradService } from './services/bumrungrad';
 import { facebookService } from './services/facebook';
+import { agodaService } from './services/agoda';
 import { instagramService } from './services/instagram';
 import { openaiService } from './services/openai';
 import { twilioService } from './services/twilio';
@@ -11,4 +12,5 @@ export const SERVICES: Record<string, AutomationService> = {
   bumrungrad: bumrungradService,
   facebook: facebookService,
   instagram: instagramService,
+  agoda: agodaService,
 };

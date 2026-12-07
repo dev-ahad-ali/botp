@@ -178,7 +178,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
 
         // Start this service batch from a clean form (or fresh session for per-round reset services).
         const proxyEnabled = isProxyEnabled(cfg, service.key);
-        if (service.resetBrowserPerRound && attempt === 0) {
+        if (service.resetBrowserPerRound) {
           await resetBrowserForRound(service, view, proxyEnabled);
         } else {
           await resetService(service, view, proxyEnabled);
@@ -344,12 +344,22 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
                   if (!usesTempMail) throw new Error('This service does not use email verification');
                   emit({ type: 'stage', stage: 'email-code' });
                   emit({ type: 'focus', tab: 'tempsite' });
-                  const found = await stoppable(tempMail.waitForTwilioCode(180_000));
+                  let code = '';
+                  if (service.key === 'agoda') {
+                    const found = await stoppable(tempMail.waitForAgodaCode(180_000));
+                    code = found.code;
+                  } else if (service.key === 'twilio') {
+                    const found = await stoppable(tempMail.waitForTwilioCode(180_000));
+                    code = found.code;
+                  } else {
+                    const found = await stoppable(tempMail.waitForCode(180_000));
+                    code = typeof found === 'string' ? found : found.code;
+                  }
                   if (shouldStop) throw new Error('Stopped');
-                  emit({ type: 'temp:code', code: found.code });
-                  await log(`verification code: ${found.code}`);
+                  emit({ type: 'temp:code', code });
+                  await log(`verification code: ${code}`);
                   emit({ type: 'focus', tab: 'service' });
-                  return found.code;
+                  return code;
                 },
                 log,
                 stop: () => shouldStop,
