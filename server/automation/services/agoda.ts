@@ -9,9 +9,93 @@ const PROFILE_URL = 'https://www.agoda.com/account/profile.html';
 
 type Stage = 'email' | 'name' | 'otp' | 'profile' | 'unknown';
 
-function isAgodaUrl(url: string) {
-  return /agoda[.]com/i.test(url);
-}
+const DOC_HELPERS = `
+  const winOf = (el) => (el && el.ownerDocument && el.ownerDocument.defaultView) || window;
+  const visible = (el) => {
+    if (!el) return false;
+    const r = el.getBoundingClientRect?.();
+    const style = winOf(el).getComputedStyle?.(el);
+    return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity || 1) > 0.05));
+  };
+  const allDocs = () => {
+    const docs = [];
+    const seen = new Set();
+    const visit = (doc, depth = 0) => {
+      if (!doc || seen.has(doc) || depth > 5) return;
+      seen.add(doc);
+      for (const frame of Array.from(doc.querySelectorAll('iframe'))) {
+        try {
+          if (visible(frame) && frame.contentDocument) visit(frame.contentDocument, depth + 1);
+        } catch {}
+      }
+      // Search inner app/modal frames before the outer Agoda shell.
+      docs.push(doc);
+    };
+    visit(document);
+    return docs;
+  };
+  const labelTextFor = (el) => {
+    if (!el || !el.id || !el.ownerDocument) return '';
+    const lbl = el.ownerDocument.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+    return lbl ? (lbl.textContent || '') : '';
+  };
+  const queryAllDocs = (selector) => {
+    const out = [];
+    for (const doc of allDocs()) out.push(...Array.from(doc.querySelectorAll(selector)));
+    return out;
+  };
+  const allBodyText = () => allDocs().map((d) => (d.body && d.body.innerText) || '').join('\\n').toLowerCase();
+  const allUrls = () => allDocs().map((d) => (d.location && d.location.href) || '').filter(Boolean);
+  const setNativeValue = (el, value) => {
+    const w = winOf(el);
+    const proto = el.tagName === 'SELECT'
+      ? w.HTMLSelectElement?.prototype
+      : el.tagName === 'TEXTAREA' ? w.HTMLTextAreaElement?.prototype : w.HTMLInputElement?.prototype;
+    const setter = (proto && Object.getOwnPropertyDescriptor(proto, 'value')?.set)
+      || Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')?.set;
+    if (setter) setter.call(el, value);
+    else el.value = value;
+  };
+`;
+
+const DETECT_STAGE_BODY = `
+  ${DOC_HELPERS}
+  const urls = allUrls();
+  const url = urls[0] || '';
+  if (!/agoda[.]com/i.test(url)) return 'offsite';
+  const text = allBodyText();
+  const has = (re) => re.test(text);
+  const inputs = queryAllDocs('input').filter(visible);
+  const meta = (i) => ((i.getAttribute('type')||'') + ' ' + (i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'') + ' ' + (i.getAttribute('data-selenium')||'') + ' ' + (i.getAttribute('data-cy')||'') + ' ' + (i.getAttribute('autocomplete')||'') + ' ' + labelTextFor(i)).toLowerCase();
+  const hasEmail = inputs.some((i) => i.type === 'email' || /email|username/.test(meta(i)));
+  const hasFirst = inputs.some((i) => /first|given/.test(meta(i)));
+  const hasLast = inputs.some((i) => /last|family|surname/.test(meta(i)));
+  const otpInputs = inputs.filter((i) => {
+    const t = meta(i) + ' ' + (i.getAttribute('inputmode')||'').toLowerCase();
+    return /otp|code|verification|one-time|digit|pin/.test(t) || i.autocomplete === 'one-time-code' || (i.maxLength === 1 && inputs.filter(x => x.maxLength === 1).length >= 4);
+  });
+  const hasOtpSingle = inputs.some((i) => {
+    const t = meta(i);
+    return (i.maxLength === 6 || /otp|verification code|one-time/.test(t)) && i.type !== 'email' && i.type !== 'password';
+  });
+  const onProfile = urls.some((u) => u.indexOf('/account/profile.html') !== -1);
+  const onSignin = urls.some((u) => u.indexOf('/account/signin') !== -1 || u.indexOf('/account/signup') !== -1 || u.indexOf('/ul/login') !== -1);
+  const hasLinkPhone = queryAllDocs('[data-cy="link-button-phone"], [data-element-name="link-phone-number-button"], button, a, [role="button"]').some((el) =>
+    visible(el) && ((el.getAttribute('data-cy')||'') === 'link-button-phone' || (/link/i.test((el.textContent||'').trim()) && /phone|mobile/.test((el.closest('div,li,section,form')?.textContent||'').toLowerCase()))));
+  const hasContinue = queryAllDocs('button,[role="button"],input[type="submit"]').some((el) =>
+    visible(el) && /continue|next|sign up|sign in|log in|create account|submit/i.test((el.textContent||el.value||'') + ' ' + (el.getAttribute('aria-label')||'')));
+  const textInput = inputs.find((i) => ['text','email','tel',''].includes((i.type||'').toLowerCase()) && !/password|search|first|last|code|otp|phone|mobile|name/.test(meta(i)));
+
+  if (hasLinkPhone || (onProfile && has('profile'))) return 'profile';
+  // Agoda's Universal Login OTP screen may render only digit boxes, with no
+  // matching text in the visible body. The input signature is enough to identify it.
+  if (otpInputs.length >= 4 || hasOtpSingle) return 'otp';
+  if (hasFirst && hasLast) return 'name';
+  if (hasEmail && (hasContinue || has('continue') || has('sign up') || has('email') || onSignin)) return 'email';
+  if (onSignin && textInput && hasContinue && !hasFirst && !hasLast && otpInputs.length < 4) return 'email';
+  if (onProfile) return 'profile';
+  return 'unknown';
+`;
 
 async function waitForAgodaReady(
   view: ServiceView,
@@ -26,36 +110,21 @@ async function waitForAgodaReady(
     timeoutMs,
     settleMs: proxyEnabled ? 1500 : 500,
     readyFn: `(wanted) => {
-      const url = location.href || '';
-      if (!/agoda[.]com/i.test(url)) return false;
-      const visible = (el) => {
-        if (!el) return false;
-        const r = el.getBoundingClientRect?.();
-        const style = window.getComputedStyle?.(el);
-        return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none'));
-      };
-      const text = ((document.body && document.body.innerText) || '').toLowerCase();
-      const inputs = Array.from(document.querySelectorAll('input,button,[role="button"]')).filter(visible);
-      const hasEmail = Array.from(document.querySelectorAll('input')).some((i) => visible(i) && (i.type === 'email' || /email/i.test((i.getAttribute('name')||'')+' '+(i.getAttribute('placeholder')||'')+' '+(i.getAttribute('aria-label')||'')+' '+(i.id||'')+' '+(i.getAttribute('data-selenium')||'')+' '+(i.getAttribute('data-cy')||''))));
-      const hasTextInput = Array.from(document.querySelectorAll('input')).some((i) => visible(i) && ['text','email','tel','number',''].includes((i.type||'').toLowerCase()));
-      const hasFirst = Array.from(document.querySelectorAll('input')).some((i) => visible(i) && /first|given/i.test((i.getAttribute('name')||'')+' '+(i.getAttribute('placeholder')||'')+' '+(i.getAttribute('aria-label')||'')+' '+(i.id||'')));
-      const hasLast = Array.from(document.querySelectorAll('input')).some((i) => visible(i) && /last|family|surname/i.test((i.getAttribute('name')||'')+' '+(i.getAttribute('placeholder')||'')+' '+(i.getAttribute('aria-label')||'')+' '+(i.id||'')));
-      const otpSingle = Array.from(document.querySelectorAll('input')).some((i) => visible(i) && (i.autocomplete === 'one-time-code' || ((i.maxLength === 6 || /otp|verification|code/i.test((i.getAttribute('name')||'')+' '+(i.id||'')+' '+(i.getAttribute('aria-label')||''))) && i.type !== 'email' && i.type !== 'password')));
-      const digitInputs = Array.from(document.querySelectorAll('input')).filter((i) => visible(i) && i.maxLength === 1);
-      const hasOtp = otpSingle || digitInputs.length >= 4;
-      const onProfile = url.indexOf('/account/profile.html') !== -1;
-      const hasLinkPhone = Array.from(document.querySelectorAll('button,a,[role="button"]')).some((el) => visible(el) && /link/i.test((el.textContent||'')) && /phone|mobile/i.test((el.closest('div,li,section,form')?.textContent||'')));
-      const current = (hasLinkPhone || (onProfile && (/profile|personal info|my profile/i.test(text) || hasLinkPhone))) ? 'profile'
-        : (hasOtp ? 'otp' : ((hasFirst && hasLast) ? 'name' : ((hasEmail || (hasTextInput && /email|continue|sign in|sign up|log in|create account/.test(text))) ? 'email' : (onProfile ? 'profile' : 'unknown'))));
+      const detect = () => { ${DETECT_STAGE_BODY} };
+      const current = detect();
+      if (current === 'offsite') return false;
       if (wanted === 'any') {
-        // The engine only needs the Agoda page loaded; run() handles stage-specific waits.
-        return /agoda[.]com/i.test(url) || document.readyState === 'complete';
+        if (current !== 'unknown') return true;
+        ${DOC_HELPERS}
+        // Wait for the Universal Login iframe or profile page to mount an interactive control.
+        return queryAllDocs('input').some((i) => visible(i) && !['hidden','search'].includes((i.type||'').toLowerCase()));
       }
       if (wanted === 'profile') return current === 'profile';
       if (wanted === 'email') {
         if (current === 'email') return true;
-        const onSignin = url.indexOf('/account/signin') !== -1 || url.indexOf('/account/signup') !== -1;
-        const hasAnyInput = Array.from(document.querySelectorAll('input')).some((i) => visible(i) && !['hidden','password','checkbox','radio','submit','button','search'].includes((i.type||'').toLowerCase()));
+        ${DOC_HELPERS}
+        const onSignin = allUrls().some((u) => u.indexOf('/account/signin') !== -1 || u.indexOf('/account/signup') !== -1 || u.indexOf('/ul/login') !== -1);
+        const hasAnyInput = queryAllDocs('input').some((i) => visible(i) && !['hidden','password','checkbox','radio','submit','button','search'].includes((i.type||'').toLowerCase()));
         return onSignin && hasAnyInput;
       }
       return current === wanted;
@@ -65,42 +134,7 @@ async function waitForAgodaReady(
 }
 
 const READ_STAGE = `() => {
-  const url = location.href || '';
-  const text = (document.body?.innerText || '').toLowerCase();
-  const has = (re) => re.test(text);
-  const visible = (el) => {
-    if (!el) return false;
-    const r = el.getBoundingClientRect?.();
-    const style = window.getComputedStyle?.(el);
-    return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none'));
-  };
-  const inputs = Array.from(document.querySelectorAll('input')).filter(visible);
-  const meta = (i) => ((i.getAttribute('type')||'') + ' ' + (i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'') + ' ' + (i.getAttribute('data-selenium')||'') + ' ' + (i.getAttribute('data-cy')||'') + ' ' + (i.getAttribute('autocomplete')||'')).toLowerCase();
-  const hasEmail = inputs.some((i) => i.type === 'email' || /email|username/.test(meta(i)));
-  const hasFirst = inputs.some((i) => /first|given/.test(meta(i)));
-  const hasLast = inputs.some((i) => /last|family|surname/.test(meta(i)));
-  const otpInputs = inputs.filter((i) => {
-    const t = meta(i) + ' ' + (i.getAttribute('inputmode')||'').toLowerCase();
-    return /otp|code|verification|one-time|digit|pin/.test(t) || i.autocomplete === 'one-time-code' || (i.maxLength === 1 && inputs.filter(x => x.maxLength === 1).length >= 4);
-  });
-  const hasOtpSingle = inputs.some((i) => {
-    const t = meta(i);
-    return (i.maxLength === 6 || /otp|verification code|one-time/.test(t)) && i.type !== 'email' && i.type !== 'password';
-  });
-  const onProfile = url.indexOf('/account/profile.html') !== -1;
-  const onSignin = url.indexOf('/account/signin') !== -1 || url.indexOf('/account/signup') !== -1;
-  const hasLinkPhone = Array.from(document.querySelectorAll('button,a,[role="button"]')).some((el) => visible(el) && /link/i.test((el.textContent||'').trim()) && /phone|mobile/.test((el.closest('div,li,section,form')?.textContent||'').toLowerCase()));
-  const hasContinue = Array.from(document.querySelectorAll('button,[role="button"],input[type="submit"]')).some((el) => visible(el) && /continue|next|sign up|sign in|log in|create account|submit/i.test((el.textContent||el.value||'') + ' ' + (el.getAttribute('aria-label')||'')));
-  const textInput = inputs.find((i) => ['text','email','tel',''].includes((i.type||'').toLowerCase()) && !/password|search|first|last|code|otp|phone|mobile|name/.test(meta(i)));
-
-  if (hasLinkPhone || (onProfile && has('profile'))) return 'profile';
-  if ((otpInputs.length >= 4 || hasOtpSingle) && (has('otp') || has('verification') || has('code') || has('email'))) return 'otp';
-  if (hasFirst && hasLast) return 'name';
-  if (hasEmail && (hasContinue || has('continue') || has('sign up') || has('email') || onSignin)) return 'email';
-  // Fallback: Agoda signin page with a single text/email input is the email step.
-  if (onSignin && textInput && hasContinue && !hasFirst && !hasLast && otpInputs.length < 4) return 'email';
-  if (onProfile) return 'profile';
-  return 'unknown';
+  ${DETECT_STAGE_BODY}
 }`;
 
 async function readStage(view: ServiceView): Promise<Stage> {
@@ -112,48 +146,52 @@ async function readStage(view: ServiceView): Promise<Stage> {
 }
 
 const FILL_EMAIL = `(email) => {
-  const visible = (el) => {
-    const r = el.getBoundingClientRect?.();
-    const style = window.getComputedStyle?.(el);
-    return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none'));
-  };
-  const inputs = Array.from(document.querySelectorAll('input')).filter(visible);
+  ${DOC_HELPERS}
+  const inputs = queryAllDocs('input').filter(visible);
   const meta = (i) => ((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'') + ' ' + (i.getAttribute('data-selenium')||'') + ' ' + (i.getAttribute('data-cy')||'')).toLowerCase();
   const input = inputs.find((i) => i.type === 'email')
     || inputs.find((i) => /email|username/.test(meta(i)))
     || inputs.find((i) => ['text',''].includes((i.type||'').toLowerCase()) && !/first|last|name|phone|code|otp|password|search/.test(meta(i)));
   if (!input) return { ok: false, reason: 'email-input-not-found', inputs: inputs.map((i)=>({type:i.type,name:i.name||'',id:i.id||'',ph:i.placeholder||'',aria:i.getAttribute('aria-label')||''})).slice(0,8) };
+  const w = winOf(input);
   input.focus();
   input.click?.();
-  const proto = Object.getPrototypeOf(input);
-  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set || Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-  if (setter) setter.call(input, ''); else input.value = '';
-  input.dispatchEvent(new Event('input', { bubbles: true }));
-  if (setter) setter.call(input, email); else input.value = email;
-  input.dispatchEvent(new Event('input', { bubbles: true }));
-  input.dispatchEvent(new Event('change', { bubbles: true }));
-  input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'm' }));
+  setNativeValue(input, '');
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  setNativeValue(input, email);
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  input.dispatchEvent(new w.Event('change', { bubbles: true }));
+  input.dispatchEvent(new w.KeyboardEvent('keyup', { bubbles: true, key: 'm' }));
   input.blur?.();
   return { ok: true, meta: { type: input.type, name: input.name||'', id: input.id||'' } };
 }`;
 
 const CLICK_CONTINUE = `() => {
-  const visible = (el) => {
-    const r = el.getBoundingClientRect?.();
-    const style = window.getComputedStyle?.(el);
-    return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity || 1) > 0.1));
-  };
+  ${DOC_HELPERS}
   const enabled = (el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true';
-  const labels = ['continue','next','sign up','signup','submit','verify','create account'];
-  const els = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"]')).filter(visible);
-  const btn = els.find((el) => {
-    const t = ((el.textContent||'') + ' ' + (el.getAttribute('aria-label')||'') + ' ' + (el.getAttribute('data-selenium')||'')).trim().toLowerCase();
-    return enabled(el) && labels.some((l) => t === l || t.includes(l));
-  }) || els.find((el) => enabled(el) && /submit|continue|signup/i.test((el.className||'') + ' ' + (el.getAttribute('data-element-name')||'')))
-    || els.find((el) => {
-      const t = ((el.textContent||'') + ' ' + (el.getAttribute('aria-label')||'') + ' ' + (el.getAttribute('data-selenium')||'')).trim().toLowerCase();
-      return labels.some((l) => t === l || t.includes(l));
-    });
+  const isNavButton = (el) => {
+    if (el.closest('header, nav, footer')) return true;
+    const elemName = (el.getAttribute('data-element-name') || '').toLowerCase();
+    return elemName === 'sign-in-button' || elemName === 'sign-up-button' || elemName.startsWith('header-');
+  };
+  const labels = ['continue', 'next', 'submit', 'verify', 'sign up', 'signup', 'create account'];
+  const els = queryAllDocs('button, [role="button"], input[type="submit"]').filter((el) => visible(el) && !isNavButton(el));
+  const labelOf = (el) => ((el.textContent||el.value||'') + ' ' + (el.getAttribute('aria-label')||'') + ' ' + (el.getAttribute('data-selenium')||'')).trim().toLowerCase();
+  let btn = null;
+  for (const label of labels) {
+    btn = els.find((el) => enabled(el) && labelOf(el) === label)
+      || els.find((el) => enabled(el) && labelOf(el).includes(label));
+    if (btn) break;
+  }
+  if (!btn) {
+    btn = els.find((el) => enabled(el) && /submit|continue|signup/i.test((el.className||'') + ' ' + (el.getAttribute('data-element-name')||'')));
+  }
+  if (!btn) {
+    for (const label of labels) {
+      btn = els.find((el) => labelOf(el).includes(label));
+      if (btn) break;
+    }
+  }
   if (!btn) return { ok: false, reason: 'continue-not-found' };
   if (!enabled(btn)) return { ok: false, reason: 'continue-disabled', text: ((btn.textContent||'').trim().slice(0, 40)) };
   btn.click();
@@ -162,40 +200,33 @@ const CLICK_CONTINUE = `() => {
 
 const FILL_NAME = `async (arg) => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const visible = (el) => {
-    const r = el.getBoundingClientRect?.();
-    const style = window.getComputedStyle?.(el);
-    return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none'));
-  };
+  ${DOC_HELPERS}
   const setVal = async (input, value) => {
+    const w = winOf(input);
     input.scrollIntoView?.({ block: 'center' });
     input.focus();
     input.click?.();
-    input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
-    input.dispatchEvent(new FocusEvent('focus', { bubbles: false }));
+    input.dispatchEvent(new w.FocusEvent('focusin', { bubbles: true }));
+    input.dispatchEvent(new w.FocusEvent('focus', { bubbles: false }));
     await sleep(150);
-    const proto = window.HTMLInputElement && window.HTMLInputElement.prototype;
-    const setter = proto && Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-    if (setter) setter.call(input, '');
-    else input.value = '';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    setNativeValue(input, '');
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
     await sleep(80);
-    if (setter) setter.call(input, String(value));
-    else input.value = String(value);
-    input.dispatchEvent(new InputEvent('input', { bubbles: true, data: String(value), inputType: 'insertText' }));
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-    input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: String(value).slice(-1) || 'a' }));
-    input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: String(value).slice(-1) || 'a' }));
-    input.dispatchEvent(new Event('blur', { bubbles: true }));
-    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    setNativeValue(input, String(value));
+    input.dispatchEvent(new w.InputEvent('input', { bubbles: true, data: String(value), inputType: 'insertText' }));
+    input.dispatchEvent(new w.Event('change', { bubbles: true }));
+    input.dispatchEvent(new w.KeyboardEvent('keydown', { bubbles: true, key: String(value).slice(-1) || 'a' }));
+    input.dispatchEvent(new w.KeyboardEvent('keyup', { bubbles: true, key: String(value).slice(-1) || 'a' }));
+    input.dispatchEvent(new w.Event('blur', { bubbles: true }));
+    input.dispatchEvent(new w.FocusEvent('focusout', { bubbles: true }));
     await sleep(150);
   };
-  const inputs = Array.from(document.querySelectorAll('input')).filter(visible).filter((i) => {
-    const t = ((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'') + ' ' + (i.getAttribute('type')||'')).toLowerCase();
+  const inputs = queryAllDocs('input').filter(visible).filter((i) => {
+    const t = ((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'') + ' ' + (i.getAttribute('type')||'') + ' ' + labelTextFor(i)).toLowerCase();
     return ['text','search',''].includes((i.type||'').toLowerCase()) && !/email|phone|mobile|password|code|otp|search/.test(t);
   });
   const find = (kind) => inputs.find((i) => {
-    const t = ((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'') + ' ' + (i.getAttribute('autocomplete')||'')).toLowerCase();
+    const t = ((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'') + ' ' + (i.getAttribute('autocomplete')||'') + ' ' + labelTextFor(i)).toLowerCase();
     return kind === 'first' ? /first|given/.test(t) : /last|family|surname/.test(t);
   });
   let first = find('first');
@@ -209,52 +240,53 @@ const FILL_NAME = `async (arg) => {
   await sleep(250);
   await setVal(last, arg.lastName);
   await sleep(250);
-  last.dispatchEvent(new Event('blur', { bubbles: true }));
+  last.dispatchEvent(new (winOf(last)).Event('blur', { bubbles: true }));
   return { ok: true };
 }`;
 
 const FILL_OTP = `(code) => {
-  const visible = (el) => {
-    const r = el.getBoundingClientRect?.();
-    const style = window.getComputedStyle?.(el);
-    return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none'));
-  };
+  ${DOC_HELPERS}
   const setVal = (input, value) => {
+    const w = winOf(input);
     input.focus();
-    input.value = '';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.value = value;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-    input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: value.slice(-1) || '0' }));
+    setNativeValue(input, '');
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    setNativeValue(input, value);
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    input.dispatchEvent(new w.Event('change', { bubbles: true }));
+    input.dispatchEvent(new w.KeyboardEvent('keyup', { bubbles: true, key: value.slice(-1) || '0' }));
   };
-  const inputs = Array.from(document.querySelectorAll('input')).filter(visible);
-  const digitInputs = inputs.filter((i) => i.maxLength === 1 && /[0-9]|digit|otp|code/i.test((i.getAttribute('inputmode')||'') + ' ' + (i.getAttribute('name')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.getAttribute('autocomplete')||'')) || (i.maxLength === 1 && inputs.filter(x => x.maxLength === 1).length >= 6));
+  const inputs = queryAllDocs('input').filter(visible);
+  const digitInputs = inputs.filter((i) => {
+    const cy = i.getAttribute('data-cy') || '';
+    const nm = i.getAttribute('name') || '';
+    if (/otp-cell|otp-box/i.test(cy) || /^otp-/i.test(nm)) return true;
+    return (i.maxLength === 1 && /[0-9]|digit|otp|code/i.test((i.getAttribute('inputmode')||'') + ' ' + nm + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.getAttribute('autocomplete')||'') + ' ' + cy))
+      || (i.maxLength === 1 && inputs.filter((x) => x.maxLength === 1).length >= 6);
+  });
   const six = digitInputs.slice(0, 6);
   if (six.length >= 6) {
-    const chars = String(code).replace(/\D/g, '').slice(0, 6).split('');
+    const chars = String(code).replace(/\\D/g, '').slice(0, 6).split('');
     if (chars.length < 6) return { ok: false, reason: 'otp-code-invalid' };
     chars.forEach((ch, idx) => setVal(six[idx], ch));
     six[5].blur?.();
     return { ok: true, mode: 'multi' };
   }
   const single = inputs.find((i) => {
-    const t = ((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'') + ' ' + (i.getAttribute('autocomplete')||'')).toLowerCase();
+    const t = ((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'') + ' ' + (i.getAttribute('autocomplete')||'') + ' ' + (i.getAttribute('data-cy')||'')).toLowerCase();
     return /otp|verification|code|one-time/.test(t) || i.autocomplete === 'one-time-code';
   }) || inputs.find((i) => i.maxLength === 6 && i.type !== 'email' && i.type !== 'password');
   if (!single) return { ok: false, reason: 'otp-input-not-found' };
-  setVal(single, String(code).replace(/\D/g, '').slice(0, 6));
+  setVal(single, String(code).replace(/\\D/g, '').slice(0, 6));
   single.blur?.();
   return { ok: true, mode: 'single' };
 }`;
 
 const CLICK_LINK_PHONE = `() => {
-  const visible = (el) => {
-    const r = el.getBoundingClientRect?.();
-    const style = window.getComputedStyle?.(el);
-    return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none'));
-  };
-  const els = Array.from(document.querySelectorAll('button, a, [role="button"]')).filter(visible);
+  ${DOC_HELPERS}
+  const direct = queryAllDocs('[data-cy="link-button-phone"], [data-element-name="link-phone-number-button"]').find(visible);
+  if (direct) { direct.click(); return { ok: true, text: ((direct.textContent||'').trim().slice(0,40)) }; }
+  const els = queryAllDocs('button, a, [role="button"]').filter(visible);
   const btn = els.find((el) => {
     const t = ((el.textContent||'') + ' ' + (el.getAttribute('aria-label')||'') + ' ' + (el.getAttribute('data-element-name')||'')).trim().toLowerCase();
     return t.includes('link') && (t.includes('phone') || t.includes('mobile') || (el.getAttribute('data-cy')||'').includes('link-button-phone'));
@@ -265,81 +297,106 @@ const CLICK_LINK_PHONE = `() => {
 }`;
 
 const HAS_PHONE_MODAL = `() => {
-  const visible = (el) => {
-    const r = el.getBoundingClientRect?.();
-    const style = window.getComputedStyle?.(el);
-    return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none'));
-  };
+  ${DOC_HELPERS}
   const iframe = Array.from(document.querySelectorAll('iframe')).find((f) => visible(f) && /phoneassociation|phone-association|mfa/i.test((f.getAttribute('src')||'') + ' ' + (f.getAttribute('title')||'') + ' ' + (f.getAttribute('data-cy')||'')));
   if (iframe) return { ok: true, kind: 'iframe' };
   const modal = Array.from(document.querySelectorAll('[role="dialog"], [data-cy*="phone"], [class*="modal"]')).find((el) => visible(el) && /phone|mobile|country/i.test((el.textContent||'').toLowerCase()));
   return { ok: !!modal, kind: modal ? 'dialog' : null };
 }`;
 
-const FILL_PHONE_MODAL = `(arg) => {
-  const visible = (el) => {
-    const r = el.getBoundingClientRect?.();
-    const style = window.getComputedStyle?.(el);
-    return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity || 1) > 0.1));
-  };
-  const docs = [document];
-  for (const f of Array.from(document.querySelectorAll('iframe'))) {
-    try {
-      if (visible(f) && f.contentDocument) docs.push(f.contentDocument);
-    } catch {}
-  }
-  const norm = (v) => (v || '').toString().trim().toLowerCase();
-  const wantedCountry = norm(arg.country || '');
-  const wantedCode = String(arg.dialCode || '').replace(/\D/g, '');
-  const wantedNameHints = [wantedCountry, norm(arg.countryName || '')].filter(Boolean);
+const OPEN_PHONE_COUNTRY_LIST = `() => {
+  ${DOC_HELPERS}
+  for (const doc of allDocs()) {
+    const native = Array.from(doc.querySelectorAll('select')).find((el) => visible(el) && /country|phone|dial|calling|code/i.test((el.name||'') + ' ' + (el.id||'') + ' ' + (el.getAttribute('aria-label')||'') + ' ' + (el.closest('label')?.textContent||'')));
+    if (native) { native.focus(); native.click(); return { ok: true, kind: 'select' }; }
+    const listButton = Array.from(doc.querySelectorAll('button[aria-haspopup="listbox"]')).find((el) => {
+      const labelIds = (el.getAttribute('aria-labelledby')||'').split(/\\s+/).filter(Boolean);
+      const label = labelIds.map((id) => doc.getElementById(id)?.textContent || '').join(' ');
+      return visible(el) && /country|calling code|dial code/i.test(label);
+    });
+    if (listButton) { listButton.click(); return { ok: true, kind: 'labelled-country-list' }; }
+    const candidates = Array.from(doc.querySelectorAll('[role="combobox"], [aria-haspopup="listbox"], button, [role="button"], input, [data-cy*="country" i], [data-testid*="country" i], [class*="country" i], [aria-label*="country" i]'))
+      .filter(visible)
+      .filter((el) => {
+        const labelIds = (el.getAttribute('aria-labelledby')||'').split(/\\s+/).filter(Boolean);
+        const label = labelIds.map((id) => doc.getElementById(id)?.textContent || '').join(' ');
+        return /country|calling code|dial code|phone code/i.test(((el.getAttribute('name')||'') + ' ' + (el.getAttribute('aria-label')||'') + ' ' + label + ' ' + (el.getAttribute('placeholder')||'') + ' ' + (el.getAttribute('data-cy')||'') + ' ' + (el.getAttribute('data-testid')||'') + ' ' + (el.className||'') + ' ' + (el.textContent||'')).toLowerCase());
+      });
+    const trigger = candidates[0];
+    if (trigger) { trigger.focus?.(); trigger.click(); return { ok: true, kind: 'list' }; }
 
-  let countrySet = false;
-  for (const doc of docs) {
+    // Agoda's phone-association frame can render the country picker as an
+    // unlabeled flag/calling-code block immediately beside the phone input.
+    const phone = Array.from(doc.querySelectorAll('input')).find((el) => visible(el) && (el.type === 'tel' || /phone|mobile|number|tel/i.test((el.name||'') + ' ' + (el.id||'') + ' ' + (el.getAttribute('placeholder')||''))))
+      || Array.from(doc.querySelectorAll('input')).find(visible);
+    let child = phone;
+    for (let depth = 0; child && depth < 4; depth++, child = child.parentElement) {
+      const siblings = [child.previousElementSibling, child.nextElementSibling].filter(Boolean);
+      for (const sibling of siblings) {
+        if (!visible(sibling)) continue;
+        const clickable = sibling.matches('button,[role="button"],[role="combobox"],[aria-haspopup],[tabindex]')
+          ? sibling
+          : sibling.querySelector('button,[role="button"],[role="combobox"],[aria-haspopup],[tabindex]');
+        const block = clickable || (sibling.querySelector('svg,[role="img"],img') ? sibling : null);
+        if (block && visible(block)) { block.click(); return { ok: true, kind: 'phone-country-block' }; }
+      }
+    }
+  }
+  return { ok: false, reason: 'country-list-trigger-not-found' };
+}`;
+
+const SELECT_PHONE_COUNTRY = `async (arg) => {
+  ${DOC_HELPERS}
+  const norm = (v) => (v || '').toString().trim().toLowerCase().replace(/[^a-z0-9+]/g, '');
+  const country = norm(arg.countryName || '');
+  const code = norm(arg.countryCode || '');
+  const dial = String(arg.dialCode || '').replace(/\\D/g, '');
+  for (const doc of allDocs()) {
+    const search = Array.from(doc.querySelectorAll('[data-cy="country-search-input"]')).find(visible);
+    if (search && country) {
+      const w = winOf(search);
+      search.focus();
+      setNativeValue(search, arg.countryName);
+      search.dispatchEvent(new w.Event('input', { bubbles: true }));
+      search.dispatchEvent(new w.Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
     const selects = Array.from(doc.querySelectorAll('select')).filter(visible);
     for (const sel of selects) {
-      const meta = ((sel.getAttribute('name')||'') + ' ' + (sel.getAttribute('aria-label')||'') + ' ' + (sel.id||'') + ' ' + (sel.closest('label')?.textContent||'')).toLowerCase();
-      if (!/country|phone|dial|code/.test(meta) && selects.length > 1) continue;
-      const options = Array.from(sel.options || []);
-      let match = null;
-      if (wantedCode) {
-        match = options.find((o) => {
-          const t = norm(o.textContent);
-          const v = norm(o.value);
-          return t.includes('+' + wantedCode) || v === wantedCode || v === ('+' + wantedCode) || t.includes('(' + wantedCode + ')');
-        });
-      }
-      if (!match && wantedNameHints.length) {
-        match = options.find((o) => {
-          const t = norm(o.textContent);
-          const v = norm(o.value);
-          return wantedNameHints.some((h) => h && (t.includes(h) || v.includes(h)));
-        });
-      }
-      if (!match) continue;
-      sel.value = match.value;
-      sel.dispatchEvent(new Event('input', { bubbles: true }));
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-      countrySet = true;
-      break;
-    }
-    if (countrySet) break;
-
-    // Combobox/custom dropdown fallback.
-    const combos = Array.from(doc.querySelectorAll('[role="combobox"], button[aria-haspopup="listbox"], input[aria-expanded]')).filter(visible);
-    for (const combo of combos) {
-      const meta = ((combo.getAttribute('name')||'') + ' ' + (combo.getAttribute('aria-label')||'') + ' ' + (combo.textContent||'') + ' ' + (combo.closest('label')?.textContent||'')).toLowerCase();
-      if (!/country|code|phone/.test(meta)) continue;
-      combo.click();
-      const options = Array.from(doc.querySelectorAll('[role="option"], li, button, div')).filter(visible);
-      const match = options.find((o) => {
-        const t = norm(o.textContent);
-        return (wantedCode && (t.includes('+' + wantedCode) || t.includes(wantedCode))) || wantedNameHints.some((h) => h && t.includes(h));
+      const meta = norm((sel.name||'') + ' ' + (sel.id||'') + ' ' + (sel.getAttribute('aria-label')||'') + ' ' + (sel.closest('label')?.textContent||''));
+      if (meta && !/country|phone|dial|code/.test(meta)) continue;
+      const option = Array.from(sel.options || []).find((o) => {
+        const t = norm(o.textContent); const v = norm(o.value);
+        return (country && (t.includes(country) || v === country)) || (code && (t.includes(code) || v === code)) || (dial && (t.includes('+' + dial) || v === dial || v === '+' + dial));
       });
-      if (match) { match.click(); countrySet = true; break; }
+      if (option) {
+        const w = winOf(sel); setNativeValue(sel, option.value);
+        sel.dispatchEvent(new w.Event('input', { bubbles: true }));
+        sel.dispatchEvent(new w.Event('change', { bubbles: true }));
+        return { ok: true, country: (option.textContent||'').trim() };
+      }
     }
-    if (countrySet) break;
+    const options = Array.from(doc.querySelectorAll('[data-cy="country-list-item"], [role="option"], [role="listbox"] li, li, button, [data-country], [data-country-code], [data-testid*="country" i], [data-cy*="country" i], [class*="option" i]'))
+      .filter(visible)
+      .map((el) => ({ el, text: ((el.textContent||el.getAttribute('aria-label')||'')+'').trim().replace(/\\s+/g, ' ') }))
+      .filter((o) => o.text && o.text.length < 120);
+    const match = options.find(({text}) => {
+      const t = norm(text);
+      return !!((country && t.includes(country)) || (code && t.includes(code)) || (dial && (t.includes('+' + dial) || t.includes('(' + dial + ')'))));
+    });
+    if (match) {
+      const w = winOf(match.el);
+      match.el.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true }));
+      match.el.click();
+      return { ok: true, country: match.text.slice(0, 80) };
+    }
   }
+  return { ok: false, reason: 'country-option-not-found' };
+}`;
 
+const FILL_PHONE_MODAL = `(arg) => {
+  ${DOC_HELPERS}
+  const docs = allDocs();
   let phoneSet = false;
   for (const doc of docs) {
     const inputs = Array.from(doc.querySelectorAll('input')).filter(visible);
@@ -348,56 +405,56 @@ const FILL_PHONE_MODAL = `(arg) => {
       return /phone|mobile|number|tel/.test(t) && !/country|code|otp/.test(t);
     }) || inputs.find((i) => i.type === 'tel') || inputs.find((i) => /tel|phone/i.test(i.getAttribute('inputmode')||''));
     if (!phone) continue;
+    const w = winOf(phone);
     phone.focus();
-    phone.value = '';
-    phone.dispatchEvent(new Event('input', { bubbles: true }));
-    phone.value = String(arg.nationalNumber || '');
-    phone.dispatchEvent(new Event('input', { bubbles: true }));
-    phone.dispatchEvent(new Event('change', { bubbles: true }));
+    setNativeValue(phone, '');
+    phone.dispatchEvent(new w.Event('input', { bubbles: true }));
+    setNativeValue(phone, String(arg.nationalNumber || ''));
+    phone.dispatchEvent(new w.Event('input', { bubbles: true }));
+    phone.dispatchEvent(new w.Event('change', { bubbles: true }));
     phone.blur();
     phoneSet = true;
     break;
   }
 
-  return { ok: phoneSet, countrySet, phoneSet };
+  return { ok: phoneSet, phoneSet };
 }`;
 
 const SUBMIT_PHONE_MODAL = `() => {
-  const visible = (el) => {
-    const r = el.getBoundingClientRect?.();
-    const style = window.getComputedStyle?.(el);
-    return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity || 1) > 0.1));
-  };
-  const docs = [document];
-  for (const f of Array.from(document.querySelectorAll('iframe'))) {
-    try { if (visible(f) && f.contentDocument) docs.push(f.contentDocument); } catch {}
-  }
-  for (const doc of docs) {
-    const buttons = Array.from(doc.querySelectorAll('button, [role="button"], input[type="submit"]')).filter(visible);
+  ${DOC_HELPERS}
+  for (const doc of allDocs()) {
+    const phone = doc.querySelector('[data-cy="phone"], input[name="phone"], input[type="tel"]');
+    const form = phone?.closest('form');
+    const scope = form || doc;
+    const buttons = Array.from(scope.querySelectorAll('button, [role="button"], input[type="submit"], [data-cy*="submit" i], [data-cy*="continue" i], [data-cy*="verify" i]')).filter(visible);
+    const labelOf = (el) => ((el.textContent||el.value||'') + ' ' + (el.getAttribute('aria-label')||'') + ' ' + (el.getAttribute('data-element-name')||'') + ' ' + (el.getAttribute('data-cy')||'')).trim().toLowerCase();
     const btn = buttons.find((el) => {
-      const t = ((el.textContent||'') + ' ' + (el.getAttribute('aria-label')||'') + ' ' + (el.getAttribute('data-element-name')||'')).trim().toLowerCase();
-      return ['continue','submit','save','confirm','send code','verify','add'].some((l) => t === l || t.includes(l));
+      if (el.getAttribute('aria-haspopup') === 'listbox') return false;
+      const t = labelOf(el);
+      return /continue|next|submit|save|confirm|send|verify|add|link|done/.test(t) && !/cancel|close|back/.test(t);
     });
-    if (btn && !/cancel|close|back/.test(((btn.textContent||'')+' '+(btn.getAttribute('aria-label')||'')).toLowerCase())) {
+    if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
       btn.click();
-      return { ok: true, text: (btn.textContent||'').trim().slice(0,40) };
+      return { ok: true, via: 'button', text: labelOf(btn).slice(0, 80) };
+    }
+    if (form && typeof form.requestSubmit === 'function') {
+      form.requestSubmit();
+      return { ok: true, via: 'form.requestSubmit' };
+    }
+    if (phone) {
+      phone.focus();
+      phone.dispatchEvent(new (winOf(phone)).KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+      phone.dispatchEvent(new (winOf(phone)).KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
+      return { ok: true, via: 'phone-enter' };
     }
   }
   return { ok: false, reason: 'submit-not-found' };
 }`;
 
 const CLOSE_PHONE_MODAL = `() => {
-  const visible = (el) => {
-    const r = el.getBoundingClientRect?.();
-    const style = window.getComputedStyle?.(el);
-    return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none'));
-  };
-  const docs = [document];
-  for (const f of Array.from(document.querySelectorAll('iframe'))) {
-    try { if (visible(f) && f.contentDocument) docs.push(f.contentDocument); } catch {}
-  }
+  ${DOC_HELPERS}
   // Try close buttons in top doc first (modal chrome usually outside iframe)
-  const buttons = Array.from(document.querySelectorAll('button, [role="button"], a')).filter(visible);
+  const buttons = queryAllDocs('button, [role="button"], a').filter(visible);
   const close = buttons.find((el) => {
     const t = ((el.textContent||'') + ' ' + (el.getAttribute('aria-label')||'') + ' ' + (el.getAttribute('data-element-name')||'')).trim().toLowerCase();
     return t === 'close' || t === 'x' || /close|dismiss/.test(t) || (el.getAttribute('aria-label')||'').toLowerCase().includes('close');
@@ -421,6 +478,18 @@ async function waitForStageChange(view: ServiceView, from: Stage | Stage[], stop
   return readStage(view);
 }
 
+async function waitForSpecificStage(view: ServiceView, wanted: Stage, stop: () => boolean, timeoutMs = 180_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (stop()) throw new Error('Stopped');
+    const stage = await readStage(view);
+    if (stage === wanted) return stage;
+    await sleep(500);
+  }
+  const finalStage = await readStage(view);
+  throw new Error(`Agoda: timed out waiting for ${wanted} form (current stage: ${finalStage}, url: ${view.url()})`);
+}
+
 async function ensureProfile(view: ServiceView, stop: () => boolean, proxyEnabled: boolean, log: (m: string) => Promise<void>) {
   const stage = await readStage(view);
   if (stage === 'profile') return;
@@ -437,7 +506,7 @@ async function submitPhoneModal(args: {
   label: string;
 }) {
   const { view, stop, log, number, label } = args;
-  await log(`${label}: waiting 15s before phone modal interaction`);
+  await log(`${label}: waiting 15s for phone modal to load`);
   await sleep(15_000);
   if (stop()) throw new Error('Stopped');
 
@@ -453,17 +522,24 @@ async function submitPhoneModal(args: {
   const dialCode = (number.dialCode || '').replace(/\D/g, '') || (number.phone.match(/^\+?(\d{1,3})/)?.[1] ?? '');
   const national = (number.nationalFormat || number.national || '').trim() || number.phone.replace(/^\+?\d{1,3}/, '').trim();
   await log(`${label}: filling phone modal`, { country: number.country, countryCode: number.countryCode, dialCode, nationalFormat: national });
-  const filled = await view.evaluate<{ ok: boolean; countrySet: boolean; phoneSet: boolean }>(FILL_PHONE_MODAL, {
-    country: (number.countryCode || '').toLowerCase(),
+  const opened = await view.evaluate<{ ok: boolean; kind?: string; reason?: string }>(OPEN_PHONE_COUNTRY_LIST).catch(() => ({ ok: false, reason: 'eval-failed' }));
+  if (!opened.ok) throw new Error(`Agoda: could not open country list (${opened.reason || 'unknown'})`);
+  await sleep(500);
+  const selected = await view.evaluate<{ ok: boolean; country?: string; reason?: string }>(SELECT_PHONE_COUNTRY, {
     countryName: number.country || '',
+    countryCode: number.countryCode || '',
     dialCode,
-    nationalNumber: national,
-  }).catch(() => ({ ok: false, countrySet: false, phoneSet: false }));
+  }).catch(() => ({ ok: false, reason: 'eval-failed' }));
+  if (!selected.ok) throw new Error(`Agoda: could not select phone country (${selected.reason || 'unknown'})`);
+  await log(`${label}: selected phone country`, { country: selected.country, picker: opened.kind });
+  await sleep(300);
+  const filled = await view.evaluate<{ ok: boolean; phoneSet: boolean }>(FILL_PHONE_MODAL, { nationalNumber: national })
+    .catch(() => ({ ok: false, phoneSet: false }));
   if (!filled.phoneSet) throw new Error('Agoda: phone number input not found in modal');
   await log(`${label}: modal filled`, filled);
 
-  await sleep(400);
-  const submitted = await view.evaluate<{ ok: boolean; reason?: string; text?: string }>(SUBMIT_PHONE_MODAL).catch(() => ({ ok: false, reason: 'eval-failed' }));
+  await sleep(800);
+  const submitted = await view.evaluate<{ ok: boolean; reason?: string; text?: string; via?: string }>(SUBMIT_PHONE_MODAL).catch(() => ({ ok: false, reason: 'eval-failed' }));
   if (!submitted.ok) throw new Error(`Agoda: phone modal submit not found (${submitted.reason || 'unknown'})`);
   await log(`${label}: submitted phone modal`, submitted);
 
@@ -491,13 +567,17 @@ export const agodaService: AutomationService = {
     await waitForAgodaReady(view, 'any', stop, 90_000, proxyEnabled);
     if (stop()) throw new Error('Stopped');
     let stage = await readStage(view);
+    if (stage === 'unknown') {
+      await waitForAgodaReady(view, 'email', stop, 30_000, proxyEnabled).catch(() => undefined);
+      stage = await readStage(view);
+    }
     let debug: unknown = null;
     if (stage === 'unknown') {
       debug = await view.evaluate(`() => {
-        const visible = (el) => { const r=el.getBoundingClientRect?.(); const s=window.getComputedStyle?.(el); return !!r && r.width>0 && r.height>0 && (!s || (s.visibility!=='hidden' && s.display!=='none')); };
-        const inputs = Array.from(document.querySelectorAll('input')).map((i)=>({v:visible(i),t:i.type,n:i.name||'',id:i.id||'',ph:i.placeholder||'',aria:i.getAttribute('aria-label')||'',ds:i.getAttribute('data-selenium')||'',dc:i.getAttribute('data-cy')||'',ac:i.autocomplete||'',ml:i.maxLength})).filter(x=>x.v).slice(0,12);
-        const buttons = Array.from(document.querySelectorAll('button,[role=button],input[type=submit]')).filter(visible).map(b=>((b.textContent||b.value||'')+'|'+(b.getAttribute('data-selenium')||'')+'|'+(b.getAttribute('data-element-name')||'')).trim().slice(0,60)).slice(0,12);
-        return { url: location.href, title: document.title, inputs, buttons, body: (document.body?.innerText||'').slice(0,200) };
+        ${DOC_HELPERS}
+        const inputs = queryAllDocs('input').filter(visible).map((i)=>({t:i.type,n:i.name||'',id:i.id||'',ph:i.placeholder||'',aria:i.getAttribute('aria-label')||'',ds:i.getAttribute('data-selenium')||'',dc:i.getAttribute('data-cy')||'',ac:i.autocomplete||'',ml:i.maxLength})).slice(0,12);
+        const buttons = queryAllDocs('button,[role=button],input[type=submit]').filter(visible).map(b=>((b.textContent||b.value||'')+'|'+(b.getAttribute('data-selenium')||'')+'|'+(b.getAttribute('data-element-name')||'')).trim().slice(0,60)).slice(0,12);
+        return { urls: allUrls(), title: document.title, inputs, buttons, body: allBodyText().slice(0,200) };
       }`).catch(() => null);
     }
     await log(`agoda stage: ${stage}`, { url: view.url(), debug });
@@ -507,7 +587,7 @@ export const agodaService: AutomationService = {
     } else {
       if (stage !== 'email') {
         const url = view.url();
-        if (/agoda[.]com/i.test(url) && (url.includes('/account/signin') || url.includes('/account/signup'))) {
+        if (/agoda[.]com/i.test(url) && (url.includes('/account/signin') || url.includes('/account/signup') || url.includes('/ul/login'))) {
           await log(`Agoda: stage unknown on signin URL, attempting email flow anyway`, { url });
           stage = 'email';
         } else {
@@ -524,9 +604,9 @@ export const agodaService: AutomationService = {
       if (!filledEmail.ok) throw new Error(`Agoda: ${filledEmail.reason || 'email input not found'}`);
       await stepPause(submitPauseMs);
       if (stop()) throw new Error('Stopped');
-      const clicked = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_CONTINUE);
+      const clicked = await view.evaluate<{ ok: boolean; reason?: string; text?: string }>(CLICK_CONTINUE);
       if (!clicked.ok) throw new Error(`Agoda: ${clicked.reason || 'continue not found'}`);
-      await log('submitted email form');
+      await log('submitted email form', { button: clicked.text || null });
       await pause();
 
       // Form 2: name
@@ -549,13 +629,13 @@ export const agodaService: AutomationService = {
         if (!cont.ok) throw new Error(`Agoda: ${cont.reason || 'continue not found on name form'}`);
         await log('submitted name form');
         await pause();
-        stage = await waitForStageChange(view, ['name'], stop, 45_000);
+        // After the name submit, Agoda can keep its URL unchanged while the
+        // OTP form hydrates. Poll the form stage directly instead of waiting
+        // for a generic page-ready condition that can time out on this SPA.
+        stage = await waitForSpecificStage(view, 'otp', stop, 180_000);
       }
 
-      if (stage !== 'otp') {
-        await waitForAgodaReady(view, 'any', stop, 45_000, proxyEnabled);
-        stage = await readStage(view);
-      }
+      if (stage !== 'otp') stage = await waitForSpecificStage(view, 'otp', stop, 180_000);
       if (stage !== 'otp') throw new Error(`Agoda: expected OTP form after signup, got ${stage}`);
 
       // Form 3: OTP
@@ -582,6 +662,7 @@ export const agodaService: AutomationService = {
 
     // Form 4/5: link phone twice
     const first = number;
+    await sleep(3000);
     await log('clicking Link phone number (first)');
     let clicked = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_LINK_PHONE);
     if (!clicked.ok) {
@@ -596,6 +677,7 @@ export const agodaService: AutomationService = {
     await log('fetching second number for Agoda phone link');
     const second = await getNumber();
     await log(`second phone fetched: ${second.phone}`, { country: second.country, countryCode: second.countryCode, dialCode: second.dialCode, nationalFormat: (second as any).nationalFormat || second.national });
+    await sleep(3000);
     await log('clicking Link phone number (second)');
     clicked = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_LINK_PHONE);
     if (!clicked.ok) {
