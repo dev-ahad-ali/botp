@@ -34,18 +34,23 @@ async function waitForAgodaReady(
         const style = window.getComputedStyle?.(el);
         return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none'));
       };
-      const inputs = Array.from(document.querySelectorAll('input')).filter(visible);
-      const hasEmail = inputs.some((i) => i.type === 'email' || /email/i.test((i.getAttribute('name')||'')+' '+(i.getAttribute('placeholder')||'')+' '+(i.getAttribute('aria-label')||'')+' '+(i.id||'')));
-      const hasFirst = inputs.some((i) => /first|given/i.test((i.getAttribute('name')||'')+' '+(i.getAttribute('placeholder')||'')+' '+(i.getAttribute('aria-label')||'')+' '+(i.id||'')));
-      const hasLast = inputs.some((i) => /last|family|surname/i.test((i.getAttribute('name')||'')+' '+(i.getAttribute('placeholder')||'')+' '+(i.getAttribute('aria-label')||'')+' '+(i.id||'')));
-      const otpSingle = inputs.some((i) => i.autocomplete === 'one-time-code' || ((i.maxLength === 6 || /otp|verification|code/i.test((i.getAttribute('name')||'')+' '+(i.id||'')+' '+(i.getAttribute('aria-label')||''))) && i.type !== 'email' && i.type !== 'password'));
-      const digitInputs = inputs.filter((i) => i.maxLength === 1);
+      const text = ((document.body && document.body.innerText) || '').toLowerCase();
+      const inputs = Array.from(document.querySelectorAll('input,button,[role="button"]')).filter(visible);
+      const hasEmail = Array.from(document.querySelectorAll('input')).some((i) => visible(i) && (i.type === 'email' || /email/i.test((i.getAttribute('name')||'')+' '+(i.getAttribute('placeholder')||'')+' '+(i.getAttribute('aria-label')||'')+' '+(i.id||'')+' '+(i.getAttribute('data-selenium')||'')+' '+(i.getAttribute('data-cy')||''))));
+      const hasTextInput = Array.from(document.querySelectorAll('input')).some((i) => visible(i) && ['text','email','tel','number',''].includes((i.type||'').toLowerCase()));
+      const hasFirst = Array.from(document.querySelectorAll('input')).some((i) => visible(i) && /first|given/i.test((i.getAttribute('name')||'')+' '+(i.getAttribute('placeholder')||'')+' '+(i.getAttribute('aria-label')||'')+' '+(i.id||'')));
+      const hasLast = Array.from(document.querySelectorAll('input')).some((i) => visible(i) && /last|family|surname/i.test((i.getAttribute('name')||'')+' '+(i.getAttribute('placeholder')||'')+' '+(i.getAttribute('aria-label')||'')+' '+(i.id||'')));
+      const otpSingle = Array.from(document.querySelectorAll('input')).some((i) => visible(i) && (i.autocomplete === 'one-time-code' || ((i.maxLength === 6 || /otp|verification|code/i.test((i.getAttribute('name')||'')+' '+(i.id||'')+' '+(i.getAttribute('aria-label')||''))) && i.type !== 'email' && i.type !== 'password')));
+      const digitInputs = Array.from(document.querySelectorAll('input')).filter((i) => visible(i) && i.maxLength === 1);
       const hasOtp = otpSingle || digitInputs.length >= 4;
       const onProfile = /\/account\/profile\.html/i.test(url);
       const hasLinkPhone = Array.from(document.querySelectorAll('button,a,[role="button"]')).some((el) => visible(el) && /link/i.test((el.textContent||'')) && /phone|mobile/i.test((el.closest('div,li,section,form')?.textContent||'')));
-      const current = (hasLinkPhone || (onProfile && /profile/i.test((document.body?.innerText||'')))) ? 'profile'
-        : (hasOtp ? 'otp' : ((hasFirst && hasLast) ? 'name' : (hasEmail ? 'email' : (onProfile ? 'profile' : 'unknown'))));
-      if (wanted === 'any') return current !== 'unknown';
+      const current = (hasLinkPhone || (onProfile && (/profile|personal info|my profile/i.test(text) || hasLinkPhone))) ? 'profile'
+        : (hasOtp ? 'otp' : ((hasFirst && hasLast) ? 'name' : ((hasEmail || (hasTextInput && /email|continue|sign in|sign up|log in|create account/.test(text))) ? 'email' : (onProfile ? 'profile' : 'unknown'))));
+      if (wanted === 'any') {
+        // Accept any loaded Agoda page; SPA hydration may hide specific inputs briefly.
+        return current !== 'unknown' || text.length > 40 || inputs.length > 0 || document.readyState === 'complete';
+      }
       if (wanted === 'profile') return current === 'profile';
       return current === wanted;
     }`,
