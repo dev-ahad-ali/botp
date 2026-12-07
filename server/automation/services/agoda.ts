@@ -10,7 +10,7 @@ const PROFILE_URL = 'https://www.agoda.com/account/profile.html';
 type Stage = 'email' | 'name' | 'otp' | 'profile' | 'unknown';
 
 function isAgodaUrl(url: string) {
-  return /agoda\.com/i.test(url);
+  return /agoda[.]com/i.test(url);
 }
 
 async function waitForAgodaReady(
@@ -27,7 +27,7 @@ async function waitForAgodaReady(
     settleMs: proxyEnabled ? 1500 : 500,
     readyFn: `(wanted) => {
       const url = location.href || '';
-      if (!/agoda\.com/i.test(url)) return false;
+      if (!/agoda[.]com/i.test(url)) return false;
       const visible = (el) => {
         if (!el) return false;
         const r = el.getBoundingClientRect?.();
@@ -43,13 +43,13 @@ async function waitForAgodaReady(
       const otpSingle = Array.from(document.querySelectorAll('input')).some((i) => visible(i) && (i.autocomplete === 'one-time-code' || ((i.maxLength === 6 || /otp|verification|code/i.test((i.getAttribute('name')||'')+' '+(i.id||'')+' '+(i.getAttribute('aria-label')||''))) && i.type !== 'email' && i.type !== 'password')));
       const digitInputs = Array.from(document.querySelectorAll('input')).filter((i) => visible(i) && i.maxLength === 1);
       const hasOtp = otpSingle || digitInputs.length >= 4;
-      const onProfile = /\/account\/profile\.html/i.test(url);
+      const onProfile = url.indexOf('/account/profile.html') !== -1;
       const hasLinkPhone = Array.from(document.querySelectorAll('button,a,[role="button"]')).some((el) => visible(el) && /link/i.test((el.textContent||'')) && /phone|mobile/i.test((el.closest('div,li,section,form')?.textContent||'')));
       const current = (hasLinkPhone || (onProfile && (/profile|personal info|my profile/i.test(text) || hasLinkPhone))) ? 'profile'
         : (hasOtp ? 'otp' : ((hasFirst && hasLast) ? 'name' : ((hasEmail || (hasTextInput && /email|continue|sign in|sign up|log in|create account/.test(text))) ? 'email' : (onProfile ? 'profile' : 'unknown'))));
       if (wanted === 'any') {
         // The engine only needs the Agoda page loaded; run() handles stage-specific waits.
-        return /agoda\.com/i.test(url) || document.readyState === 'complete';
+        return /agoda[.]com/i.test(url) || document.readyState === 'complete';
       }
       if (wanted === 'profile') return current === 'profile';
       return current === wanted;
@@ -90,7 +90,7 @@ const READ_STAGE = `() => {
     const t = ((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'')).toLowerCase();
     return (i.maxLength === 6 || /otp|verification code/.test(t)) && i.type !== 'email' && i.type !== 'password';
   });
-  const onProfile = /\\/account\\/profile\\.html/i.test(url);
+  const onProfile = url.indexOf('/account/profile.html') !== -1;
   const hasLinkPhone = Array.from(document.querySelectorAll('button,a,[role="button"]')).some((el) => /link/i.test((el.textContent||'').trim()) && /phone|mobile/.test((el.closest('div,li,section,form')?.textContent||'').toLowerCase()));
 
   if (hasLinkPhone || (onProfile && has('profile'))) return 'profile';
