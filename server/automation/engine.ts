@@ -1,7 +1,7 @@
 import type { Range } from '@prisma/client';
 import { prisma } from '../db';
 import { getConfig } from '../config';
-import { getProvider } from '../dbOps';
+import { getProvider, listServices } from '../dbOps';
 import { randomPassword, randomFirstName, randomLastName } from '../generators';
 import { getNumber } from '../numbers/client';
 import * as tempMail from '../tempMail/session';
@@ -111,7 +111,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
 
     // Checkbox selection supports one or many services. `selected_service` is kept as a
     // backwards-compatible single-service fallback for older saved settings.
-    const dbServices = await prisma.service.findMany({ where: { enabled: true }, orderBy: { id: 'asc' } });
+    const dbServices = await listServices();
     const enabledKeys = new Set(dbServices.map((service) => service.key));
     const selectedKeys = (cfg.selected_services ?? '')
       .split(',')
