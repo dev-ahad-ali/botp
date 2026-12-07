@@ -143,33 +143,57 @@ const CLICK_CONTINUE = `() => {
     const style = window.getComputedStyle?.(el);
     return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity || 1) > 0.1));
   };
+  const enabled = (el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true';
   const labels = ['continue','next','sign up','signup','submit','verify','create account'];
   const els = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"]')).filter(visible);
   const btn = els.find((el) => {
     const t = ((el.textContent||'') + ' ' + (el.getAttribute('aria-label')||'') + ' ' + (el.getAttribute('data-selenium')||'')).trim().toLowerCase();
-    return labels.some((l) => t === l || t.includes(l));
-  }) || els.find((el) => /submit|continue|signup/i.test((el.className||'') + ' ' + (el.getAttribute('data-element-name')||'')));
+    return enabled(el) && labels.some((l) => t === l || t.includes(l));
+  }) || els.find((el) => enabled(el) && /submit|continue|signup/i.test((el.className||'') + ' ' + (el.getAttribute('data-element-name')||'')))
+    || els.find((el) => {
+      const t = ((el.textContent||'') + ' ' + (el.getAttribute('aria-label')||'') + ' ' + (el.getAttribute('data-selenium')||'')).trim().toLowerCase();
+      return labels.some((l) => t === l || t.includes(l));
+    });
   if (!btn) return { ok: false, reason: 'continue-not-found' };
+  if (!enabled(btn)) return { ok: false, reason: 'continue-disabled', text: ((btn.textContent||'').trim().slice(0, 40)) };
   btn.click();
   return { ok: true, text: ((btn.textContent||'').trim().slice(0, 40)) };
 }`;
 
-const FILL_NAME = `(arg) => {
+const FILL_NAME = `async (arg) => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const visible = (el) => {
     const r = el.getBoundingClientRect?.();
     const style = window.getComputedStyle?.(el);
     return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none'));
   };
-  const setVal = (input, value) => {
+  const setVal = async (input, value) => {
+    input.scrollIntoView?.({ block: 'center' });
     input.focus();
-    input.value = '';
+    input.click?.();
+    input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    input.dispatchEvent(new FocusEvent('focus', { bubbles: false }));
+    await sleep(150);
+    const proto = window.HTMLInputElement && window.HTMLInputElement.prototype;
+    const setter = proto && Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (setter) setter.call(input, '');
+    else input.value = '';
     input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.value = value;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await sleep(80);
+    if (setter) setter.call(input, String(value));
+    else input.value = String(value);
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, data: String(value), inputType: 'insertText' }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
-    input.blur();
+    input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: String(value).slice(-1) || 'a' }));
+    input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: String(value).slice(-1) || 'a' }));
+    input.dispatchEvent(new Event('blur', { bubbles: true }));
+    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    await sleep(150);
   };
-  const inputs = Array.from(document.querySelectorAll('input')).filter(visible).filter((i) => ['text','search',''].includes((i.type||'').toLowerCase()) || /name/i.test(i.type||''));
+  const inputs = Array.from(document.querySelectorAll('input')).filter(visible).filter((i) => {
+    const t = ((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'') + ' ' + (i.getAttribute('type')||'')).toLowerCase();
+    return ['text','search',''].includes((i.type||'').toLowerCase()) && !/email|phone|mobile|password|code|otp|search/.test(t);
+  });
   const find = (kind) => inputs.find((i) => {
     const t = ((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'') + ' ' + (i.getAttribute('autocomplete')||'')).toLowerCase();
     return kind === 'first' ? /first|given/.test(t) : /last|family|surname/.test(t);
@@ -177,13 +201,15 @@ const FILL_NAME = `(arg) => {
   let first = find('first');
   let last = find('last');
   if ((!first || !last) && inputs.length >= 2) {
-    const nameInputs = inputs.filter((i) => !/email|phone|mobile|password|code|otp/.test(((i.getAttribute('name')||'')+' '+(i.getAttribute('placeholder')||'')+' '+(i.id||'')).toLowerCase()));
-    if (!first) first = nameInputs[0];
-    if (!last) last = nameInputs.find((i) => i !== first) || nameInputs[1];
+    if (!first) first = inputs[0];
+    if (!last) last = inputs.find((i) => i !== first) || inputs[1];
   }
   if (!first || !last) return { ok: false, reason: 'name-inputs-not-found', count: inputs.length };
-  setVal(first, arg.firstName);
-  setVal(last, arg.lastName);
+  await setVal(first, arg.firstName);
+  await sleep(250);
+  await setVal(last, arg.lastName);
+  await sleep(250);
+  last.dispatchEvent(new Event('blur', { bubbles: true }));
   return { ok: true };
 }`;
 
@@ -512,9 +538,11 @@ export const agodaService: AutomationService = {
         stage = await readStage(view);
       }
       if (stage === 'name') {
+        await sleep(2000);
         await log(`filling Agoda name: ${firstName} ${lastName}`);
         const filledName = await view.evaluate<{ ok: boolean; reason?: string }>(FILL_NAME, { firstName, lastName });
         if (!filledName.ok) throw new Error(`Agoda: ${filledName.reason || 'name inputs not found'}`);
+        await sleep(1000);
         await stepPause(proxyEnabled ? 10_000 : 2_000);
         if (stop()) throw new Error('Stopped');
         const cont = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_CONTINUE);
