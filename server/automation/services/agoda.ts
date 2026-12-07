@@ -52,6 +52,12 @@ async function waitForAgodaReady(
         return /agoda[.]com/i.test(url) || document.readyState === 'complete';
       }
       if (wanted === 'profile') return current === 'profile';
+      if (wanted === 'email') {
+        if (current === 'email') return true;
+        const onSignin = url.indexOf('/account/signin') !== -1 || url.indexOf('/account/signup') !== -1;
+        const hasAnyInput = Array.from(document.querySelectorAll('input')).some((i) => visible(i) && !['hidden','password','checkbox','radio','submit','button','search'].includes((i.type||'').toLowerCase()));
+        return onSignin && hasAnyInput;
+      }
       return current === wanted;
     }`,
     arg: stage,
@@ -62,7 +68,6 @@ const READ_STAGE = `() => {
   const url = location.href || '';
   const text = (document.body?.innerText || '').toLowerCase();
   const has = (re) => re.test(text);
-  const q = (sel) => document.querySelector(sel);
   const visible = (el) => {
     if (!el) return false;
     const r = el.getBoundingClientRect?.();
@@ -70,33 +75,30 @@ const READ_STAGE = `() => {
     return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none'));
   };
   const inputs = Array.from(document.querySelectorAll('input')).filter(visible);
-  const hasEmail = inputs.some((i) => {
-    const t = ((i.getAttribute('type')||'') + ' ' + (i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'')).toLowerCase();
-    return i.type === 'email' || /email/.test(t);
-  });
-  const hasFirst = inputs.some((i) => {
-    const t = ((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'')).toLowerCase();
-    return /first/.test(t);
-  });
-  const hasLast = inputs.some((i) => {
-    const t = ((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'')).toLowerCase();
-    return /last/.test(t);
-  });
+  const meta = (i) => ((i.getAttribute('type')||'') + ' ' + (i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'') + ' ' + (i.getAttribute('data-selenium')||'') + ' ' + (i.getAttribute('data-cy')||'') + ' ' + (i.getAttribute('autocomplete')||'')).toLowerCase();
+  const hasEmail = inputs.some((i) => i.type === 'email' || /email|username/.test(meta(i)));
+  const hasFirst = inputs.some((i) => /first|given/.test(meta(i)));
+  const hasLast = inputs.some((i) => /last|family|surname/.test(meta(i)));
   const otpInputs = inputs.filter((i) => {
-    const t = ((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.getAttribute('autocomplete')||'') + ' ' + (i.id||'') + ' ' + (i.getAttribute('inputmode')||'')).toLowerCase();
-    return /otp|code|verification|one-time|digit/.test(t) || i.autocomplete === 'one-time-code' || (i.maxLength === 1 && inputs.filter(x => x.maxLength === 1).length >= 4);
+    const t = meta(i) + ' ' + (i.getAttribute('inputmode')||'').toLowerCase();
+    return /otp|code|verification|one-time|digit|pin/.test(t) || i.autocomplete === 'one-time-code' || (i.maxLength === 1 && inputs.filter(x => x.maxLength === 1).length >= 4);
   });
   const hasOtpSingle = inputs.some((i) => {
-    const t = ((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'')).toLowerCase();
-    return (i.maxLength === 6 || /otp|verification code/.test(t)) && i.type !== 'email' && i.type !== 'password';
+    const t = meta(i);
+    return (i.maxLength === 6 || /otp|verification code|one-time/.test(t)) && i.type !== 'email' && i.type !== 'password';
   });
   const onProfile = url.indexOf('/account/profile.html') !== -1;
-  const hasLinkPhone = Array.from(document.querySelectorAll('button,a,[role="button"]')).some((el) => /link/i.test((el.textContent||'').trim()) && /phone|mobile/.test((el.closest('div,li,section,form')?.textContent||'').toLowerCase()));
+  const onSignin = url.indexOf('/account/signin') !== -1 || url.indexOf('/account/signup') !== -1;
+  const hasLinkPhone = Array.from(document.querySelectorAll('button,a,[role="button"]')).some((el) => visible(el) && /link/i.test((el.textContent||'').trim()) && /phone|mobile/.test((el.closest('div,li,section,form')?.textContent||'').toLowerCase()));
+  const hasContinue = Array.from(document.querySelectorAll('button,[role="button"],input[type="submit"]')).some((el) => visible(el) && /continue|next|sign up|sign in|log in|create account|submit/i.test((el.textContent||el.value||'') + ' ' + (el.getAttribute('aria-label')||'')));
+  const textInput = inputs.find((i) => ['text','email','tel',''].includes((i.type||'').toLowerCase()) && !/password|search|first|last|code|otp|phone|mobile|name/.test(meta(i)));
 
   if (hasLinkPhone || (onProfile && has('profile'))) return 'profile';
   if ((otpInputs.length >= 4 || hasOtpSingle) && (has('otp') || has('verification') || has('code') || has('email'))) return 'otp';
   if (hasFirst && hasLast) return 'name';
-  if (hasEmail && (has('continue') || has('sign up') || has('email'))) return 'email';
+  if (hasEmail && (hasContinue || has('continue') || has('sign up') || has('email') || onSignin)) return 'email';
+  // Fallback: Agoda signin page with a single text/email input is the email step.
+  if (onSignin && textInput && hasContinue && !hasFirst && !hasLast && otpInputs.length < 4) return 'email';
   if (onProfile) return 'profile';
   return 'unknown';
 }`;
@@ -116,18 +118,23 @@ const FILL_EMAIL = `(email) => {
     return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none'));
   };
   const inputs = Array.from(document.querySelectorAll('input')).filter(visible);
+  const meta = (i) => ((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'') + ' ' + (i.getAttribute('data-selenium')||'') + ' ' + (i.getAttribute('data-cy')||'')).toLowerCase();
   const input = inputs.find((i) => i.type === 'email')
-    || inputs.find((i) => /email/i.test((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.getAttribute('aria-label')||'') + ' ' + (i.id||'')))
-    || inputs.find((i) => i.type === 'text' && !/first|last|name|phone|code|otp/i.test((i.getAttribute('name')||'') + ' ' + (i.getAttribute('placeholder')||'') + ' ' + (i.id||'')));
-  if (!input) return { ok: false, reason: 'email-input-not-found' };
+    || inputs.find((i) => /email|username/.test(meta(i)))
+    || inputs.find((i) => ['text',''].includes((i.type||'').toLowerCase()) && !/first|last|name|phone|code|otp|password|search/.test(meta(i)));
+  if (!input) return { ok: false, reason: 'email-input-not-found', inputs: inputs.map((i)=>({type:i.type,name:i.name||'',id:i.id||'',ph:i.placeholder||'',aria:i.getAttribute('aria-label')||''})).slice(0,8) };
   input.focus();
-  input.value = '';
+  input.click?.();
+  const proto = Object.getPrototypeOf(input);
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set || Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  if (setter) setter.call(input, ''); else input.value = '';
   input.dispatchEvent(new Event('input', { bubbles: true }));
-  input.value = email;
+  if (setter) setter.call(input, email); else input.value = email;
   input.dispatchEvent(new Event('input', { bubbles: true }));
   input.dispatchEvent(new Event('change', { bubbles: true }));
-  input.blur();
-  return { ok: true };
+  input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'm' }));
+  input.blur?.();
+  return { ok: true, meta: { type: input.type, name: input.name||'', id: input.id||'' } };
 }`;
 
 const CLICK_CONTINUE = `() => {
@@ -458,18 +465,33 @@ export const agodaService: AutomationService = {
     await waitForAgodaReady(view, 'any', stop, 90_000, proxyEnabled);
     if (stop()) throw new Error('Stopped');
     let stage = await readStage(view);
-    await log(`agoda stage: ${stage}`, { url: view.url() });
+    let debug: unknown = null;
+    if (stage === 'unknown') {
+      debug = await view.evaluate(`() => {
+        const visible = (el) => { const r=el.getBoundingClientRect?.(); const s=window.getComputedStyle?.(el); return !!r && r.width>0 && r.height>0 && (!s || (s.visibility!=='hidden' && s.display!=='none')); };
+        const inputs = Array.from(document.querySelectorAll('input')).map((i)=>({v:visible(i),t:i.type,n:i.name||'',id:i.id||'',ph:i.placeholder||'',aria:i.getAttribute('aria-label')||'',ds:i.getAttribute('data-selenium')||'',dc:i.getAttribute('data-cy')||'',ac:i.autocomplete||'',ml:i.maxLength})).filter(x=>x.v).slice(0,12);
+        const buttons = Array.from(document.querySelectorAll('button,[role=button],input[type=submit]')).filter(visible).map(b=>((b.textContent||b.value||'')+'|'+(b.getAttribute('data-selenium')||'')+'|'+(b.getAttribute('data-element-name')||'')).trim().slice(0,60)).slice(0,12);
+        return { url: location.href, title: document.title, inputs, buttons, body: (document.body?.innerText||'').slice(0,200) };
+      }`).catch(() => null);
+    }
+    await log(`agoda stage: ${stage}`, { url: view.url(), debug });
 
     if (stage === 'profile') {
       // Already logged in/profile visible; proceed to phone linking.
     } else {
       if (stage !== 'email') {
-        // try to navigate to base URL if we landed somewhere odd
-        await view.goto(BASE_URL);
-        await waitForAgodaReady(view, 'email', stop, 90_000, proxyEnabled);
-        stage = await readStage(view);
+        const url = view.url();
+        if (/agoda[.]com/i.test(url) && (url.includes('/account/signin') || url.includes('/account/signup'))) {
+          await log(`Agoda: stage unknown on signin URL, attempting email flow anyway`, { url });
+          stage = 'email';
+        } else {
+          // try to navigate to base URL if we landed somewhere odd
+          await view.goto(BASE_URL);
+          await waitForAgodaReady(view, 'email', stop, 90_000, proxyEnabled);
+          stage = await readStage(view);
+        }
       }
-      if (stage !== 'email') throw new Error(`Agoda: expected email form, got ${stage}`);
+      if (stage !== 'email') throw new Error(`Agoda: expected email form, got ${stage} (${view.url()})`);
 
       await log('filling Agoda signup email');
       const filledEmail = await view.evaluate<{ ok: boolean; reason?: string }>(FILL_EMAIL, email);
