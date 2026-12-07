@@ -1,7 +1,7 @@
 import type { Range } from '@prisma/client';
 import { prisma } from '../db';
 import { getConfig } from '../config';
-import { getProvider, listServices } from '../dbOps';
+import { getProvider, listProviders, listServices } from '../dbOps';
 import { randomPassword, randomFirstName, randomLastName } from '../generators';
 import { getNumber } from '../numbers/client';
 import * as tempMail from '../tempMail/session';
@@ -148,15 +148,60 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
     const rangeIndex = new Map<string, number>(services.map((service) => [service.key, 0]));
 
     const needsTempMail = services.some((service) => service.usesTempMail !== false);
-    let provider: Awaited<ReturnType<typeof getProvider>> = null;
+    const tempProviders: NonNullable<Awaited<ReturnType<typeof getProvider>>>[] = [];
     if (needsTempMail) {
-      const providerId = cfg.selected_tempmail_id ? Number(cfg.selected_tempmail_id) : null;
-      const byId = providerId ? await getProvider(providerId) : null;
-      provider = byId?.url
-        ? byId
-        : await prisma.tempMailProvider.findFirst({ where: { enabled: true, url: { not: '' } }, orderBy: { sortOrder: 'asc' } });
-      if (!provider?.url) throw new Error('Select a temp-mail website in Configuration');
+      await listProviders();
+      const ids = parseIds(cfg.selected_tempmail_ids || cfg.selected_tempmail_id);
+      const byIds = (
+        await Promise.all(ids.map((id) => getProvider(id)))
+      ).filter((p): p is NonNullable<typeof p> => Boolean(p?.url && p.enabled));
+      if (byIds.length) {
+        tempProviders.push(...byIds);
+      } else {
+        const fallback = await prisma.tempMailProvider.findFirst({ where: { enabled: true, url: { not: '' } }, orderBy: { sortOrder: 'asc' } });
+        if (fallback?.url) tempProviders.push(fallback);
+      }
+      if (!tempProviders.length) throw new Error('Select a temp-mail website in Configuration');
     }
+    let tempProviderIndex = 0;
+    let tempProviderUses = 0;
+    const TEMPMAIL_ROTATE_EVERY = 5;
+    let provider = tempProviders[0] ?? null;
+    const lastAddressByProvider = new Map<number, string>();
+
+    const openTempProvider = async (p: NonNullable<typeof provider>) => {
+      const opened = await stoppable(tempMail.openTempMail(p));
+      emit({ type: 'temp:open', service: p.name, url: p.url });
+      return opened.address;
+    };
+
+    const ensureTempMailAddress = async (reason: 'initial' | 'next-round' | 'retry') => {
+      if (!tempProviders.length) throw new Error('Select a temp-mail website in Configuration');
+      const rotated = tempProviders.length > 1 && tempProviderUses >= TEMPMAIL_ROTATE_EVERY;
+      if (rotated) {
+        tempProviderIndex = (tempProviderIndex + 1) % tempProviders.length;
+        tempProviderUses = 0;
+      }
+      provider = tempProviders[tempProviderIndex] ?? tempProviders[0];
+      if (!provider) throw new Error('Select a temp-mail website in Configuration');
+
+      if (rotated || reason !== 'next-round') {
+        const openedAddress = await openTempProvider(provider);
+        const previousForProvider = lastAddressByProvider.get(provider.id) || '';
+        // If opening already gave a fresh address (e.g. new session or first time on this provider), reuse it without wasting a delete.
+        address = (!openedAddress || openedAddress === previousForProvider)
+          ? await stoppable(tempMail.freshAddress(openedAddress || address))
+          : openedAddress;
+      } else {
+        // Same provider, next round in same session: generate a fresh email.
+        address = await stoppable(tempMail.freshAddress(address));
+      }
+      lastAddressByProvider.set(provider.id, address);
+      tempProviderUses += 1;
+      emit({ type: 'temp:address', address });
+      emit({ type: 'focus', tab: 'tempsite' });
+      return address;
+    };
     if (shouldStop) throw new Error('Stopped');
 
     let address = '';
@@ -186,15 +231,9 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
         if (shouldStop) break;
 
         // Only open temp mail for services that use it. A browser reset created a new
-        // session, so delete once more to guarantee the first round gets a fresh address.
-        if (usesTempMail && provider) {
-          const opened = await stoppable(tempMail.openTempMail(provider));
-          address = address
-            ? await stoppable(tempMail.freshAddress(opened.address))
-            : opened.address;
-          emit({ type: 'temp:open', service: provider.name, url: provider.url });
-          emit({ type: 'temp:address', address });
-          emit({ type: 'focus', tab: 'tempsite' });
+        // session, so open provider and guarantee a fresh address. Provider rotates every 5 generated emails.
+        if (usesTempMail) {
+          await ensureTempMailAddress(address ? 'retry' : 'initial');
         }
         if (shouldStop) break;
 
@@ -224,12 +263,8 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
                 } else {
                   await resetService(service, view, proxyEnabledRetry);
                 }
-                if (usesTempMail && provider) {
-                  emit({ type: 'focus', tab: 'tempsite' });
-                  const opened = await stoppable(tempMail.openTempMail(provider));
-                  address = await stoppable(tempMail.freshAddress(opened.address));
-                  emit({ type: 'temp:open', service: provider.name, url: provider.url });
-                  emit({ type: 'temp:address', address });
+                if (usesTempMail) {
+                  await ensureTempMailAddress('retry');
                 }
               } catch (resetErr) {
                 if (shouldStop) break;
@@ -251,9 +286,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
 
             if (usesTempMail && !isRetry) {
               if (round > 0) {
-                emit({ type: 'focus', tab: 'tempsite' });
-                address = await stoppable(tempMail.freshAddress(address));
-                emit({ type: 'temp:address', address });
+                await ensureTempMailAddress('next-round');
               }
               if (shouldStop) break;
             }

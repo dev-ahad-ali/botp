@@ -9,8 +9,41 @@ const parseIds = (value?: string) =>
     .map((part) => Number(part.trim()))
     .filter((id) => Number.isFinite(id) && id > 0);
 
-export const listProviders = () =>
-  prisma.tempMailProvider.findMany({ orderBy: [{ enabled: 'desc' }, { sortOrder: 'asc' }] });
+const BUILTIN_TEMPMAIL_SITES = [
+  {
+    name: 'Temp Mail',
+    domain: 'temp-mail.org',
+    url: 'https://temp-mail.org/en/',
+    adapterKey: 'generic',
+    enabled: true,
+    isBuiltin: true,
+    sortOrder: 0,
+  },
+  {
+    name: 'Temp Mail IO',
+    domain: 'temp-mail.io',
+    url: 'https://temp-mail.io/en',
+    adapterKey: 'generic',
+    enabled: true,
+    isBuiltin: true,
+    sortOrder: 1,
+  },
+];
+
+async function ensureBuiltinTempMailProviders() {
+  for (const site of BUILTIN_TEMPMAIL_SITES) {
+    await prisma.tempMailProvider.upsert({
+      where: { domain: site.domain },
+      create: site,
+      update: { name: site.name, url: site.url, adapterKey: site.adapterKey, isBuiltin: true, sortOrder: site.sortOrder },
+    });
+  }
+}
+
+export const listProviders = async () => {
+  await ensureBuiltinTempMailProviders();
+  return prisma.tempMailProvider.findMany({ orderBy: [{ enabled: 'desc' }, { sortOrder: 'asc' }] });
+};
 
 export const getProvider = (id: number) => prisma.tempMailProvider.findUnique({ where: { id } });
 

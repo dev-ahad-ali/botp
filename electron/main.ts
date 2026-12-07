@@ -38,8 +38,13 @@ async function selectedService() {
 const emitTemp = (event: TempMailEvent) => win?.webContents.send('tempMail:event', event);
 
 async function selectedProvider(id?: number) {
+  await dbOps.listProviders();
   const cfg = await getConfig();
-  const providerId = id ?? (cfg.selected_tempmail_id ? Number(cfg.selected_tempmail_id) : null);
+  const firstMultiId = (cfg.selected_tempmail_ids ?? '')
+    .split(',')
+    .map((v) => Number(v.trim()))
+    .find((n) => Number.isFinite(n) && n > 0);
+  const providerId = id ?? (cfg.selected_tempmail_id ? Number(cfg.selected_tempmail_id) : firstMultiId ?? null);
   const byId = providerId ? await dbOps.getProvider(providerId) : null;
   const provider = byId?.url
     ? byId

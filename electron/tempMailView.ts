@@ -12,24 +12,29 @@ const SELECTORS = {
   address: [
     'input#mail',
     'input[name="mail"]',
+    '[data-qa="current-email"]',
+    'input[aria-label*="temporary email" i]',
     'input[readonly]',
     'input[disabled]',
     '[data-testid="email-address"]',
     '.email-address',
   ],
   copy: [
+    '[data-qa="copy-button"]',
     'button[title*="copy" i]',
     'button[aria-label*="copy" i]',
     '[data-testid="copy-email"]',
     '.copy-button',
   ],
   regenerate: [
+    '[data-qa="random-button"]',
     'button[title*="refresh" i]',
     'button[title*="generate" i]',
     '[data-testid="regenerate-email"]',
     '.generate-button',
   ],
   inbox: [
+    '[data-qa="message"]',
     '.email-list li',
     '.message-list li',
     '.mail-list .mail-item',
@@ -39,14 +44,16 @@ const SELECTORS = {
     '[role="row"]',
   ],
   body: [
+    '.message__body',
+    '[data-qa="message-body"]',
     '.email-content',
     '.message-body',
     '.mail-content',
     '[data-testid="email-body"]',
     'article',
   ],
-  messageLink: ['a.viewLink[data-mail-id]', '.viewLink[data-mail-id]', 'a[href*="/view/"]'],
-  delete: ['#click-to-delete', 'button.click-to-delete', 'a.click-to-delete', 'button[title*="delete" i]'],
+  messageLink: ['a.viewLink[data-mail-id]', '.viewLink[data-mail-id]', 'a[href*="/view/"]', '[data-qa="message"] a[href*="/message/"]'],
+  delete: ['[data-qa="delete-button"]', '#click-to-delete', 'button.click-to-delete', 'a.click-to-delete', 'button[title*="delete" i]'],
   change: ['#click-to-change', 'a.click-to-change', 'a[href="/en/change"]', 'a[title*="change" i]'],
 };
 
@@ -141,6 +148,7 @@ async function run<T>(fn: string, arg?: unknown): Promise<T> {
 const FIND_VISIBLE = `(selectors) => {
   for (const selector of selectors) {
     for (const el of document.querySelectorAll(selector)) {
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
       const r = el.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) return el;
     }
@@ -220,8 +228,8 @@ const LIST_MESSAGES = `(arg) => {
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;
       const text = ((el.innerText || el.textContent || '') + '').trim().replace(/\\s+/g, ' ');
-      if (!text || text.length > 300 || seen.has(text)) continue;
-      if (!/@|\\d|verify|code|otp|twilio/i.test(text)) continue;
+      if (!text || text.length > 1000 || seen.has(text)) continue;
+      if (!/@|\\d|verify|code|otp|twilio|agoda/i.test(text)) continue;
       seen.add(text);
       rows.push(text);
     }
@@ -237,8 +245,8 @@ const CLICK_MESSAGE = `(arg) => {
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;
       const text = ((el.innerText || el.textContent || '') + '').trim().replace(/\\s+/g, ' ');
-      if (!text || text.length > 300 || seen.has(text)) continue;
-      if (!/@|\\d|verify|code|otp|twilio/i.test(text)) continue;
+      if (!text || text.length > 1000 || seen.has(text)) continue;
+      if (!/@|\\d|verify|code|otp|twilio|agoda/i.test(text)) continue;
       seen.add(text);
       rows.push({ el, text });
     }
@@ -257,17 +265,39 @@ const READ_BODY = `(arg) => {
 }`;
 
 const FIND_TWILIO_MESSAGE = `() => {
-  for (const link of document.querySelectorAll('a.viewLink[data-mail-id]')) {
-    const r = link.getBoundingClientRect();
-    if (r.width === 0 && r.height === 0) continue;
-    const text = ((link.textContent || link.innerText || '') + '').trim().replace(/\\s+/g, ' ');
-    const parent = link.closest('.col-box')?.parentElement?.textContent || '';
-    const haystack = (text + ' ' + parent).toLowerCase();
-    if (/twilio|no-reply@twilio\\.com|verify your email/.test(haystack)) {
-      return { href: link.href, id: link.getAttribute('data-mail-id') || '', preview: text };
-    }
+  const seen = new Set();
+  for (const el of document.querySelectorAll('[data-qa="message"], a.viewLink[data-mail-id]')) {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) continue;
+    const text = ((el.innerText || el.textContent || '') + '').trim().replace(/\\s+/g, ' ');
+    const parent = el.matches('a') ? (el.closest('.col-box')?.parentElement?.textContent || '') : '';
+    const fullText = (text + ' ' + parent).trim().replace(/\\s+/g, ' ');
+    if (!fullText || seen.has(fullText)) continue;
+    seen.add(fullText);
+    const haystack = fullText.toLowerCase();
+    if (!/twilio|no-reply@twilio\\.com|verify your email/.test(haystack)) continue;
+    const link = el.matches('a[href]') ? el : el.querySelector('a.viewLink[data-mail-id], a[href*="/view/"], a[href*="/message/"]');
+    return {
+      href: link?.href || '',
+      id: link?.getAttribute?.('data-mail-id') || '',
+      preview: text.slice(0, 300),
+      haystack: fullText,
+    };
   }
   return null;
+}`;
+
+const CLICK_TWILIO_MESSAGE = `() => {
+  for (const el of document.querySelectorAll('[data-qa="message"]')) {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) continue;
+    const haystack = ((el.innerText || el.textContent || '') + '').toLowerCase();
+    if (/twilio|no-reply@twilio\\.com|verify your email/.test(haystack)) {
+      el.click();
+      return true;
+    }
+  }
+  return false;
 }`;
 
 const READ_CODE_FROM_MESSAGE = `() => {
@@ -283,15 +313,17 @@ const READ_CODE_FROM_MESSAGE = `() => {
 }`;
 
 const FIND_AGODA_MESSAGE = `() => {
-  for (const link of document.querySelectorAll('a.viewLink[data-mail-id]')) {
-    const r = link.getBoundingClientRect();
-    if (r.width === 0 && r.height === 0) continue;
-    const text = ((link.textContent || link.innerText || '') + '').trim().replace(/\\s+/g, ' ');
-    const parent = link.closest('.col-box')?.parentElement?.textContent || link.closest('li')?.textContent || '';
-    const haystack = (text + ' ' + parent).toLowerCase();
-    if (/agoda|otp for agoda|email otp/.test(haystack)) {
-      return { href: link.href, id: link.getAttribute('data-mail-id') || '', preview: text, haystack: (text + ' ' + parent).replace(/\\s+/g, ' ').trim() };
-    }
+  const seen = new Set();
+  for (const el of document.querySelectorAll('[data-qa="message"], a.viewLink[data-mail-id], .email-list li, .message-list li, .mail-list .mail-item, [data-testid="email-item"]')) {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) continue;
+    const text = ((el.innerText || el.textContent || '') + '').trim().replace(/\\s+/g, ' ');
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    const haystack = text.toLowerCase();
+    if (!/agoda|otp for agoda|email otp|your email otp/.test(haystack)) continue;
+    const link = el.matches('a[href]') ? el : el.querySelector('a.viewLink[data-mail-id], a[href*="/view/"], a[href*="/message/"]');
+    return { href: link?.href || '', id: link?.getAttribute?.('data-mail-id') || '', preview: text.slice(0, 300), haystack: text };
   }
   return null;
 }`;
@@ -344,7 +376,7 @@ function isAllowedTempUrl(url: string) {
     if (target.origin !== home.origin) return false;
     const path = target.pathname.replace(/\/+$/, '') || '/';
     const homePath = home.pathname.replace(/\/+$/, '') || '/';
-    return path === homePath || path === '/' || /\/view\/[^/]+/.test(target.pathname);
+    return path === homePath || path === '/' || /\/(view|message)\/[^/]+/.test(target.pathname);
   } catch {
     return false;
   }
@@ -377,7 +409,7 @@ export async function openSite(url: string) {
     await loadWithRetry(current.webContents, url);
   }
   siteUrl = url;
-  if (!/\/view\//.test(url)) {
+  if (!/\/(view|message)\//.test(url)) {
     inboxUrl = url;
     if (!homeUrl) homeUrl = url;
   }
@@ -572,19 +604,33 @@ export async function waitForTwilioCode(timeoutMs = 180_000) {
   while (Date.now() < deadline) {
     if (stopRequested) throw new Error('Stopped');
     const found = await Promise.race([
-      run<{ href: string; id: string; preview: string } | null>(FIND_TWILIO_MESSAGE).catch(() => null),
+      run<{ href: string; id: string; preview: string; haystack: string } | null>(FIND_TWILIO_MESSAGE).catch(() => null),
       signal.promise.then(() => STOP),
     ]);
     if (found && 'stopped' in found) throw new Error('Stopped');
 
-    if (found?.href) {
-      await openSite(found.href);
-      await sleep(700);
-      const code = await run<string>(READ_CODE_FROM_MESSAGE).catch(() => '');
-      await openSite(inbox);
-      await sleep(400);
-      if (code) {
-        return { code, message: { subject: 'Verify your Email', preview: found.preview, body: '' } };
+    if (found) {
+      const inlineMatch = (found.haystack || '').match(/enter the following code\s*[:\s]*([A-Z0-9]{4,10})\b/i);
+      if (inlineMatch) {
+        return { code: inlineMatch[1], message: { subject: 'Verify your Email', preview: found.preview, body: found.haystack } };
+      }
+      if (found.href) {
+        await openSite(found.href);
+        await sleep(700);
+        const code = await run<string>(READ_CODE_FROM_MESSAGE).catch(() => '');
+        await openSite(inbox);
+        await sleep(400);
+        if (code) {
+          return { code, message: { subject: 'Verify your Email', preview: found.preview, body: '' } };
+        }
+      } else if (await run<boolean>(CLICK_TWILIO_MESSAGE).catch(() => false)) {
+        await sleep(900);
+        const code = await run<string>(READ_CODE_FROM_MESSAGE).catch(() => '');
+        await openSite(inbox).catch(() => {});
+        await sleep(400);
+        if (code) {
+          return { code, message: { subject: 'Verify your Email', preview: found.preview, body: '' } };
+        }
       }
     }
     await sleep(1500);
@@ -607,9 +653,9 @@ export async function waitForAgodaCode(timeoutMs = 180_000) {
     ]);
     if (found && 'stopped' in found) throw new Error('Stopped');
 
-    if (found?.href) {
+    if (found) {
       let code = await run<string>(READ_AGODA_CODE, { preview: found.preview, haystack: found.haystack }).catch(() => '');
-      if (!code) {
+      if (!code && found.href) {
         await openSite(found.href);
         await sleep(700);
         code = await run<string>(READ_AGODA_CODE, { preview: found.preview, haystack: found.haystack }).catch(() => '');
@@ -617,7 +663,7 @@ export async function waitForAgodaCode(timeoutMs = 180_000) {
         await sleep(400);
       }
       if (code) {
-        return { code, message: { subject: 'Agoda OTP', preview: found.preview, body: '' } };
+        return { code, message: { subject: 'Agoda OTP', preview: found.preview, body: found.haystack || '' } };
       }
       if (siteUrl !== inbox) {
         await openSite(inbox).catch(() => {});

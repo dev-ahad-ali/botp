@@ -96,6 +96,23 @@ export default function ConfigTab({ onOpenSite }: Props) {
         .map((value) => value.trim())
         .filter((key) => serviceKeys.includes(key));
 
+    const parsedTempMailIds = (draft.selected_tempmail_ids ?? draft.selected_tempmail_id ?? "")
+        .split(",")
+        .map((v) => Number(v.trim()))
+        .filter((id) => Number.isFinite(id) && id > 0);
+    const tempMailIds =
+        draft.selected_tempmail_ids === undefined && !draft.selected_tempmail_id && providers[0]
+            ? [providers[0].id]
+            : parsedTempMailIds;
+    const setTempMailIds = (ids: number[]) => {
+        const unique = [...new Set(ids.filter((id) => providers.some((p) => p.id === id)))];
+        set("selected_tempmail_ids", unique.join(","));
+        set("selected_tempmail_id", unique[0] ? String(unique[0]) : "");
+    };
+    const toggleTempMail = (id: number) => {
+        setTempMailIds(tempMailIds.includes(id) ? tempMailIds.filter((x) => x !== id) : [...tempMailIds, id]);
+    };
+
     const rangeSettingKey = (serviceKey: string) => `service_ranges_${serviceKey}`;
     const parseRangeIds = (value?: string) =>
         (value ?? "")
@@ -166,6 +183,8 @@ export default function ConfigTab({ onOpenSite }: Props) {
                 ...draft,
                 selected_services: selectedServiceKeys.join(","),
                 selected_service: selectedServiceKeys[0] ?? "",
+                selected_tempmail_ids: tempMailIds.join(","),
+                selected_tempmail_id: tempMailIds[0] ? String(tempMailIds[0]) : "",
             };
             // Materialize inherited range selections so every service keeps its own assignment.
             for (const key of serviceKeys) {
@@ -186,17 +205,19 @@ export default function ConfigTab({ onOpenSite }: Props) {
     };
 
     const openSelectedProvider = async () => {
-        const id = Number(draft.selected_tempmail_id || providers[0]?.id || 0);
+        const id = Number(tempMailIds[0] || draft.selected_tempmail_id || providers[0]?.id || 0);
         if (!id) {
             setMessage("No temp-mail websites configured");
             return;
         }
         try {
+            const idsToSave = tempMailIds.length ? tempMailIds : [id];
+            await api.config.set("selected_tempmail_ids", idsToSave.join(","));
             await api.config.set("selected_tempmail_id", String(id));
             await api.providers.setEnabled(id, true);
+            set("selected_tempmail_ids", idsToSave.join(","));
             set("selected_tempmail_id", String(id));
             setMessage("Opening temp-mail site inside the app");
-            await load();
             onOpenSite?.();
         } catch (e) {
             setMessage(String(e));
@@ -319,27 +340,35 @@ export default function ConfigTab({ onOpenSite }: Props) {
                     </div>
                 </Card>
 
-                <Card title="Temp mail website">
-                    <Field label="Selected site">
-                        <Select
-                            value={draft.selected_tempmail_id ?? ""}
-                            onChange={(e) => set("selected_tempmail_id", e.target.value)}
-                            options={[
-                                { value: "", label: "First configured site" },
-                                ...providers.map((p) => ({
-                                    value: String(p.id),
-                                    label: `${p.name} — ${p.url}`,
-                                })),
-                            ]}
-                        />
-                    </Field>
+                <Card title="Temp mail websites">
+                    <div className="mb-1 text-xs text-muted-foreground">Select one or more sites</div>
+                    <div className="space-y-1">
+                        {providers.length === 0 && (
+                            <p className="text-xs text-muted-foreground">No temp-mail sites configured.</p>
+                        )}
+                        {providers.map((p) => (
+                            <label key={p.id} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-accent/40">
+                                <input
+                                    type="checkbox"
+                                    className="h-4 w-4"
+                                    checked={tempMailIds.includes(p.id)}
+                                    onChange={() => toggleTempMail(p.id)}
+                                />
+                                <span className="font-medium">{p.name}</span>
+                                <span className="truncate text-xs text-muted-foreground">{p.url}</span>
+                            </label>
+                        ))}
+                    </div>
+                    <p className="mt-2 text-xs text-muted-foreground">
+                        Multi-select: each selected temp-mail site is used for 5 generated emails, then automation switches to the next. One selected: only that site is used.
+                    </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                         <Button onClick={() => void openSelectedProvider()}>Open site</Button>
                         <Button
                             variant="outline"
                             onClick={() =>
                                 void api.tempSite
-                                    .open()
+                                    .open(tempMailIds[0])
                                     .then((r) => setMessage(`Loaded ${r.service}: ${r.address}`))
                                     .catch((e) => setMessage(String(e)))
                             }
@@ -347,10 +376,6 @@ export default function ConfigTab({ onOpenSite }: Props) {
                             Load selected site
                         </Button>
                     </div>
-                    <p className="mt-2 text-xs text-muted-foreground">
-                        Only the built-in temp-mail.org site is configured.{" "}
-                        <strong>Open site</strong> switches to the embedded tab.
-                    </p>
                 </Card>
 
                 <Card title="Number API">

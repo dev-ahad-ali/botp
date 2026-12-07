@@ -14,7 +14,7 @@ npm run dev
 
 ## Notes
 
-- Only one temp-mail site is seeded: **https://temp-mail.org/en/**. It is the sole option in the **Selected site** dropdown.
+- Built-in temp-mail sites: **https://temp-mail.org/en/** and **https://temp-mail.io/en**. Both can be checked in **Temp mail websites**; when multiple are selected, automation uses each selected site for 5 generated emails before rotating to the next.
 - **Twilio flow**: on Start the app reads the generated temp-mail address, opens `https://www.twilio.com/try-twilio`, fills stage 1 (name, email, password, terms checkbox), and submits. Stage 1 waits 5 seconds after filling so the CAPTCHA token can settle.
 - The app watches the temp-mail inbox for the Twilio verification mail, opens the message link, extracts the code from the table/span, and fills Twilio stage 2.
 - Twilio stage 3 selects the country from the number API response (country name/code/dial code, with prefix matching against the page options), fills `national_number`, waits 5 seconds, and submits it. It then waits 2 seconds and tries 3 more fresh numbers from the same range, one at a time with a 2-second pause after each submission and a 5-second wait before each submission. If Twilio shows **Too many attempts. Please try again after some time.**, the number retries are skipped and the flow moves on.

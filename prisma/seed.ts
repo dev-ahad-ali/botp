@@ -64,26 +64,39 @@ async function main() {
     }),
   ]);
 
-  const site = {
-    name: 'Temp Mail',
-    domain: 'temp-mail.org',
-    url: 'https://temp-mail.org/en/',
-    adapterKey: 'generic',
-    enabled: true,
-    isBuiltin: true,
-    sortOrder: 0,
-  };
+  const sites = [
+    {
+      name: 'Temp Mail',
+      domain: 'temp-mail.org',
+      url: 'https://temp-mail.org/en/',
+      adapterKey: 'generic',
+      enabled: true,
+      isBuiltin: true,
+      sortOrder: 0,
+    },
+    {
+      name: 'Temp Mail IO',
+      domain: 'temp-mail.io',
+      url: 'https://temp-mail.io/en',
+      adapterKey: 'generic',
+      enabled: true,
+      isBuiltin: true,
+      sortOrder: 1,
+    },
+  ];
 
-  // Keep only the single built-in temp-mail site; user-added rows are untouched.
+  // Keep built-in temp-mail sites; user-added rows are untouched.
   await prisma.tempMailProvider.deleteMany({
-    where: { isBuiltin: true, domain: { not: site.domain } },
+    where: { isBuiltin: true, domain: { notIn: sites.map((s) => s.domain) } },
   });
   await prisma.tempMailProvider.updateMany({ where: { url: '' }, data: { enabled: false } });
-  await prisma.tempMailProvider.upsert({
-    where: { domain: site.domain },
-    create: site,
-    update: site,
-  });
+  for (const site of sites) {
+    await prisma.tempMailProvider.upsert({
+      where: { domain: site.domain },
+      create: site,
+      update: site,
+    });
+  }
 
   // A previously selected built-in may have been removed above.
   const selected = await prisma.setting.findUnique({ where: { key: 'selected_tempmail_id' } });
