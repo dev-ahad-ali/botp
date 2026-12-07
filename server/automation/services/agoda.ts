@@ -48,8 +48,8 @@ async function waitForAgodaReady(
       const current = (hasLinkPhone || (onProfile && (/profile|personal info|my profile/i.test(text) || hasLinkPhone))) ? 'profile'
         : (hasOtp ? 'otp' : ((hasFirst && hasLast) ? 'name' : ((hasEmail || (hasTextInput && /email|continue|sign in|sign up|log in|create account/.test(text))) ? 'email' : (onProfile ? 'profile' : 'unknown'))));
       if (wanted === 'any') {
-        // Accept any loaded Agoda page; SPA hydration may hide specific inputs briefly.
-        return current !== 'unknown' || text.length > 40 || inputs.length > 0 || document.readyState === 'complete';
+        // The engine only needs the Agoda page loaded; run() handles stage-specific waits.
+        return /agoda\.com/i.test(url) || document.readyState === 'complete';
       }
       if (wanted === 'profile') return current === 'profile';
       return current === wanted;
