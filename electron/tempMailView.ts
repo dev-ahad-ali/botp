@@ -282,6 +282,34 @@ const READ_CODE_FROM_MESSAGE = `() => {
   return '';
 }`;
 
+const FIND_AGODA_MESSAGE = `() => {
+  for (const link of document.querySelectorAll('a.viewLink[data-mail-id]')) {
+    const r = link.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) continue;
+    const text = ((link.textContent || link.innerText || '') + '').trim().replace(/\\s+/g, ' ');
+    const parent = link.closest('.col-box')?.parentElement?.textContent || link.closest('li')?.textContent || '';
+    const haystack = (text + ' ' + parent).toLowerCase();
+    if (/agoda|otp for agoda|email otp/.test(haystack)) {
+      return { href: link.href, id: link.getAttribute('data-mail-id') || '', preview: text, haystack: (text + ' ' + parent).replace(/\\s+/g, ' ').trim() };
+    }
+  }
+  return null;
+}`;
+
+const READ_AGODA_CODE = `(arg) => {
+  const sources = [
+    arg?.preview || '',
+    arg?.haystack || '',
+    document.querySelector('.user-data-subject h4, .user-data-subject, [class*="subject"]')?.textContent || '',
+    document.body.innerText || '',
+  ].map((v) => (v || '').replace(/\\u00a0/g, ' '));
+  for (const text of sources) {
+    const m = text.match(/(?:otp[^0-9]{0,20}|is\s*)(\\d{6})\\b/i) || text.match(/\\b(\\d{6})\\b/);
+    if (m) return m[1];
+  }
+  return '';
+}`;
+
 export function findOtp(text: string) {
   return text.match(/\b(\d{6})\b/)?.[1]
     ?? text.match(/\b([A-Z0-9]{6})\b/)?.[1]
@@ -562,6 +590,43 @@ export async function waitForTwilioCode(timeoutMs = 180_000) {
     await sleep(1500);
   }
   throw new Error('Temp mail: verification code timeout');
+}
+
+/** Polls the inbox for an Agoda OTP mail, reads the 6-digit code from subject/body, then returns to inbox. */
+export async function waitForAgodaCode(timeoutMs = 180_000) {
+  if (stopRequested) throw new Error('Stopped');
+  const signal = stopSignal;
+  const inbox = homeUrl || inboxUrl || siteUrl;
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    if (stopRequested) throw new Error('Stopped');
+    const found = await Promise.race([
+      run<{ href: string; id: string; preview: string; haystack: string } | null>(FIND_AGODA_MESSAGE).catch(() => null),
+      signal.promise.then(() => STOP),
+    ]);
+    if (found && 'stopped' in found) throw new Error('Stopped');
+
+    if (found?.href) {
+      let code = await run<string>(READ_AGODA_CODE, { preview: found.preview, haystack: found.haystack }).catch(() => '');
+      if (!code) {
+        await openSite(found.href);
+        await sleep(700);
+        code = await run<string>(READ_AGODA_CODE, { preview: found.preview, haystack: found.haystack }).catch(() => '');
+        await openSite(inbox).catch(() => {});
+        await sleep(400);
+      }
+      if (code) {
+        return { code, message: { subject: 'Agoda OTP', preview: found.preview, body: '' } };
+      }
+      if (siteUrl !== inbox) {
+        await openSite(inbox).catch(() => {});
+        await sleep(300);
+      }
+    }
+    await sleep(1500);
+  }
+  throw new Error('Temp mail: Agoda OTP timeout');
 }
 
 export async function waitForCode(timeoutMs = 180_000) {
