@@ -97,9 +97,16 @@ function configurePermissions(session: Session) {
   configuredSessions.add(session);
 
   const allowsGeolocation = () => !!current.geolocation;
-  session.setPermissionRequestHandler((_wc, permission, callback) => {
+  session.setPermissionRequestHandler((webContents, permission, callback) => {
     if (permission === 'geolocation' || permission === 'geolocation-approximate') {
       callback(allowsGeolocation());
+      return;
+    }
+    if (permission === 'notifications') {
+      let host = '';
+      try { host = new URL(webContents.getURL()).hostname.toLowerCase(); } catch { /* ignore non-URL documents */ }
+      const isTempMailIo = host === 'temp-mail.io' || host.endsWith('.temp-mail.io');
+      callback(!isTempMailIo);
       return;
     }
     callback(true);
