@@ -581,8 +581,16 @@ export const agodaService: AutomationService = {
     await waitForAgodaReady(view, 'any', stop, timeoutMs, proxyEnabled);
     const url = view.url();
     if (isAgodaUlSignup(url) && !isCanonicalAgodaStart(url)) {
-      await view.goto(BASE_URL);
-      await waitForAgodaReady(view, 'email', stop, timeoutMs, proxyEnabled);
+      let stage = await readStage(view);
+      if (stage === 'unknown') {
+        await waitForAgodaReady(view, 'email', stop, Math.min(15_000, timeoutMs), proxyEnabled).catch(() => undefined);
+        stage = await readStage(view);
+      }
+      // Only restore canonical base URL when no usable signup form is detected.
+      if (stage === 'unknown') {
+        await view.goto(BASE_URL);
+        await waitForAgodaReady(view, 'email', stop, timeoutMs, proxyEnabled);
+      }
     }
   },
 
@@ -595,9 +603,18 @@ export const agodaService: AutomationService = {
     if (stop()) throw new Error('Stopped');
     const currentUrl = view.url();
     if (isAgodaUlSignup(currentUrl) && !isCanonicalAgodaStart(currentUrl)) {
-      await log('Agoda: redirected to UL signup URL, restoring configured base URL', { url: currentUrl });
-      await view.goto(BASE_URL);
-      await waitForAgodaReady(view, 'email', stop, 90_000, proxyEnabled);
+      let stageNow = await readStage(view);
+      if (stageNow === 'unknown') {
+        await waitForAgodaReady(view, 'email', stop, 15_000, proxyEnabled).catch(() => undefined);
+        stageNow = await readStage(view);
+      }
+      if (stageNow === 'unknown') {
+        await log('Agoda: redirected to UL signup URL without detected form, restoring configured base URL', { url: currentUrl, stage: stageNow });
+        await view.goto(BASE_URL);
+        await waitForAgodaReady(view, 'email', stop, 90_000, proxyEnabled);
+      } else {
+        await log('Agoda: UL signup URL detected but form stage is ready; continuing', { url: currentUrl, stage: stageNow });
+      }
     }
     let stage = await readStage(view);
     if (stage === 'unknown') {
