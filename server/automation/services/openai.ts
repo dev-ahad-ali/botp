@@ -16,13 +16,7 @@ const sleepStoppable = async (ms: number, stop: () => boolean) => {
   if (stop()) throw new Error('Stopped');
 };
 
-const pause = (stop: () => boolean, proxyEnabled = false) => sleepStoppable(proxyEnabled ? 25_000 : 10_000, stop);
-
-/** OpenAI form 1 must settle for a few seconds before the next phone attempt. */
-const FORM1_SETTLE_MS = 5_000;
-
-/** Once the code form is reached, stay on it briefly without touching it. */
-const CODE_FORM_WAIT_MS = 2_500;
+const pause = (stop: () => boolean, ms: number) => sleepStoppable(ms, stop);
 
 const AT_STAGE = `(stage) => {
   const text = (document.body && document.body.innerText || '').toLowerCase();
@@ -148,25 +142,29 @@ export const openaiService: AutomationService = {
   startUrl: 'https://platform.openai.com/login',
   usesTempMail: false,
 
-  async waitForStart(view, stop, timeoutMs) {
+  async waitForStart(view, stop, timeoutMs, _proxyEnabled, waitMs) {
     await waitForStage(view, 'start', stop, timeoutMs ?? 90_000);
-    await sleepStoppable(FORM1_SETTLE_MS, stop);
+    await sleepStoppable(waitMs ? waitMs('form1_settle') : 5_000, stop);
   },
 
   async run(ctx): Promise<OpenAIOutcome | void> {
-    const { view, proxyEnabled, stepPause, password, number, getNumber, log, stop } = ctx;
+    const { view, proxyEnabled, stepPause, waitMs, password, number, getNumber, log, stop } = ctx;
+    const pageSettleMs = waitMs('page_settle');
+    const actionPauseMs = waitMs('action_pause');
+    const form1SettleMs = waitMs('form1_settle');
+    const codeFormWaitMs = waitMs('code_form_wait');
 
     await view.goto(this.startUrl);
     await waitForStage(view, 'start', stop, 90_000);
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
-    await pause(stop);
+    await stepPause(pageSettleMs);
+    await pause(stop, actionPauseMs);
     if (!await view.evaluate<boolean>(CLICK_PHONE)) throw new Error('OpenAI: Continue with phone button not found');
     await log('continue with phone clicked');
-    await pause(stop);
+    await pause(stop, actionPauseMs);
 
     await waitForStage(view, 'phone', stop, 90_000);
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
-    await pause(stop);
+    await stepPause(pageSettleMs);
+    await pause(stop, actionPauseMs);
 
     const digits = (value: string) => (value || '').replace(/\D/g, '');
 
@@ -175,7 +173,7 @@ export const openaiService: AutomationService = {
       const withPlus = dialPrefix && !dialPrefix.startsWith('+') ? `+${dialPrefix}` : dialPrefix;
       const fullNumber = next.full || (withPlus ? `${withPlus}${next.national}` : next.phone);
       await view.evaluate<boolean>(FILL_PHONE, { phone: fullNumber });
-      await pause(stop);
+      await pause(stop, actionPauseMs);
       // Give the input time to parse the country code and reformat the value.
       await sleepStoppable(800, stop);
       const entered = await view.evaluate<string>(READ_PHONE);
@@ -183,7 +181,7 @@ export const openaiService: AutomationService = {
         throw new Error('OpenAI: full phone number was not entered');
       }
       await log(`${label}: full number entered: ${fullNumber} (country auto-detected by OpenAI)`);
-      await stepPause(proxyEnabled ? 25_000 : 10_000);
+      await stepPause(pageSettleMs);
       if (!await view.evaluate<boolean>(SUBMIT_PHONE)) throw new Error('OpenAI: phone continue button not found');
       await log(`${label}: phone submitted: ${fullNumber}`);
     };
@@ -216,14 +214,14 @@ export const openaiService: AutomationService = {
       await log('phone invalid; fetching a new number');
       const retry = await getNumber();
       if (stop()) return;
-      await pause(stop);
-      await stepPause(proxyEnabled ? 25_000 : 10_000);
+      await pause(stop, actionPauseMs);
+      await stepPause(pageSettleMs);
       await submitPhone(retry, 'phone retry');
     }
 
-    await pause(stop);
+    await pause(stop, actionPauseMs);
     await view.evaluate<boolean>(FILL_PASSWORD, { password });
-    await pause(stop);
+    await pause(stop, actionPauseMs);
     if ((await view.evaluate<string>(READ_PASSWORD)) !== password) {
       throw new Error('OpenAI: password was not entered');
     }
@@ -255,8 +253,8 @@ export const openaiService: AutomationService = {
     if (outcome !== 'code') throw new Error('OpenAI: code stage not reached');
 
     await log('code form reached');
-    await sleepStoppable(CODE_FORM_WAIT_MS, stop);
-    await log(`code form left untouched for ${CODE_FORM_WAIT_MS}ms after loading`);
+    await stepPause(codeFormWaitMs);
+    await log(`code form left untouched for ${codeFormWaitMs}ms after loading`);
 
     if (stop()) return;
   },

@@ -13,7 +13,7 @@ const sleepStoppable = async (ms: number, stop: () => boolean) => {
   if (stop()) throw new Error('Stopped');
 };
 
-const pause = (stop: () => boolean, proxyEnabled = false) => sleepStoppable(proxyEnabled ? 25_000 : 10_000, stop);
+const pause = (stop: () => boolean, ms: number) => sleepStoppable(ms, stop);
 const STEP_WAIT_MS = 5_000;
 const MAX_NUMBER_RETRIES = 5;
 
@@ -326,9 +326,9 @@ async function waitForStage(view: ServiceView, stage: 'form' | 'next', stop: () 
 
 type FormValues = { mobile: string; password: string; fullName: string; username: string };
 
-async function fillRegistrationForm(view: ServiceView, values: FormValues, stop: () => boolean) {
+async function fillRegistrationForm(view: ServiceView, values: FormValues, stop: () => boolean, actionPauseMs: number) {
   await view.evaluate(FILL_TEXT_FIELDS, values);
-  await pause(stop);
+  await pause(stop, actionPauseMs);
 
   const dob = pickAdultDob();
   const pickedDay = await selectCombobox(view, 'day', { day: dob.day }, stop);
@@ -374,6 +374,7 @@ async function readSubmitOutcome(view: ServiceView) {
 function outcomeFromState(
   state: Awaited<ReturnType<typeof readSubmitOutcome>>,
   allowFormErrors: boolean,
+  stepWaitMs: number,
 ): SubmitOutcome | null {
   if (!state) return null;
   if (state.nextPage) return { kind: 'next' };
@@ -382,7 +383,7 @@ function outcomeFromState(
       return { kind: 'invalid-number', message: state.mobileError || 'Invalid mobile number', waitMs: 0 };
     }
     if (state.registrationError) {
-      return { kind: 'invalid-number', message: state.registrationError, waitMs: STEP_WAIT_MS };
+      return { kind: 'invalid-number', message: state.registrationError, waitMs: stepWaitMs };
     }
     if (state.otherError) {
       return { kind: 'error', message: state.otherError };
@@ -392,19 +393,19 @@ function outcomeFromState(
 }
 
 /** Instagram defers phone validation until focus leaves the mobile input. */
-async function probeFocusValidation(view: ServiceView, stop: () => boolean): Promise<SubmitOutcome | null> {
+async function probeFocusValidation(view: ServiceView, stop: () => boolean, stepWaitMs: number): Promise<SubmitOutcome | null> {
   const sequence: Array<'mobile' | 'password'> = ['mobile', 'password', 'mobile', 'password'];
   for (const field of sequence) {
     if (stop()) throw new Error('Stopped');
     await view.evaluate<boolean>(FOCUS_FIELD, field).catch(() => false);
     await sleepStoppable(field === 'password' ? 300 : 200, stop);
-    const hit = outcomeFromState(await readSubmitOutcome(view), true);
+    const hit = outcomeFromState(await readSubmitOutcome(view), true, stepWaitMs);
     if (hit) return hit;
   }
   return null;
 }
 
-async function waitAfterSubmit(view: ServiceView, stop: () => boolean, timeoutMs = 90_000): Promise<SubmitOutcome> {
+async function waitAfterSubmit(view: ServiceView, stop: () => boolean, stepWaitMs: number, timeoutMs = 90_000): Promise<SubmitOutcome> {
   const startedAt = Date.now();
   const deadline = startedAt + timeoutMs;
   const initialState = await readSubmitOutcome(view);
@@ -428,12 +429,12 @@ async function waitAfterSubmit(view: ServiceView, stop: () => boolean, timeoutMs
 
     const regErrorFresh = sawBusy || sawRegErrorCleared || elapsed >= 3_000;
     const effectiveState = state && !regErrorFresh ? { ...state, registrationError: '' } : state;
-    const hit = outcomeFromState(effectiveState, settled);
+    const hit = outcomeFromState(effectiveState, settled, stepWaitMs);
     if (hit) return hit;
 
     if (settled && state && !state.busy && !probedFocus) {
       probedFocus = true;
-      const afterProbe = await probeFocusValidation(view, stop);
+      const afterProbe = await probeFocusValidation(view, stop, stepWaitMs);
       if (afterProbe && (afterProbe.kind !== 'invalid-number' || afterProbe.waitMs === 0 || regErrorFresh)) {
         return afterProbe;
       }
@@ -452,13 +453,17 @@ export const instagramService: AutomationService = {
   usesTempMail: false,
   resetBrowserPerRound: true,
 
-  async waitForStart(view, stop, timeoutMs) {
+  async waitForStart(view, stop, timeoutMs, _proxyEnabled, waitMs) {
     await waitForStage(view, 'form', stop, timeoutMs ?? 90_000);
-    await sleepStoppable(STEP_WAIT_MS, stop);
+    await sleepStoppable(waitMs ? waitMs('step_wait') : 5_000, stop);
   },
 
   async run(ctx) {
-    const { view, proxyEnabled, stepPause, firstName, lastName, password, number, getNumber, log, stop } = ctx;
+    const { view, proxyEnabled, stepPause, waitMs, firstName, lastName, password, number, getNumber, log, stop } = ctx;
+    const pageSettleMs = waitMs('page_settle');
+    const actionPauseMs = waitMs('action_pause');
+    const stepWaitMs = waitMs('step_wait');
+    const retryWaitMsCfg = waitMs('retry_wait');
 
     // The environment can be applied after the previous reset, so confirm the form
     // and any verification challenge are settled before inspecting or filling it.
@@ -474,8 +479,8 @@ export const instagramService: AutomationService = {
       await view.goto(this.startUrl);
       await waitForStage(view, 'form', stop);
     }
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
-    await pause(stop);
+    await stepPause(pageSettleMs);
+    await pause(stop, actionPauseMs);
 
     let currentNumber: NumberInfo = number;
     let mobile = fullNumber(currentNumber);
@@ -483,7 +488,7 @@ export const instagramService: AutomationService = {
 
     const username = makeUsername(firstName, lastName);
     const fullName = `${firstName} ${lastName}`;
-    const form = await fillRegistrationForm(view, { mobile, password, fullName, username }, stop);
+    const form = await fillRegistrationForm(view, { mobile, password, fullName, username }, stop, actionPauseMs);
 
     await log('registration form filled', {
       fullName: form.state.fullName,
@@ -499,16 +504,16 @@ export const instagramService: AutomationService = {
       }
       await log(retry === 0 ? `form submitted (${mobile})` : `retry ${retry}/${MAX_NUMBER_RETRIES} submitted (${mobile})`);
 
-      const outcome = await waitAfterSubmit(view, stop, 90_000);
+      const outcome = await waitAfterSubmit(view, stop, stepWaitMs, 90_000);
       if (outcome.kind === 'next') {
         if (stop()) return;
         await log('next page reached; waiting for it to settle');
         await waitForPage(view, stop, {
           label: 'Instagram next page',
           timeoutMs: 90_000,
-          settleMs: STEP_WAIT_MS,
+          settleMs: stepWaitMs,
         });
-        await stepPause(proxyEnabled ? 25_000 : 10_000);
+        await stepPause(pageSettleMs);
         return;
       }
 
@@ -533,9 +538,9 @@ export const instagramService: AutomationService = {
         await view.goto(this.startUrl);
         await waitForStage(view, 'form', stop);
       }
-      await fillRegistrationForm(view, { mobile, password, fullName, username }, stop);
-      await stepPause(proxyEnabled ? 25_000 : 10_000);
-      const retryWaitMs = Math.max(outcome.waitMs, STEP_WAIT_MS);
+      await fillRegistrationForm(view, { mobile, password, fullName, username }, stop, actionPauseMs);
+      await stepPause(pageSettleMs);
+      const retryWaitMs = Math.max(outcome.waitMs, stepWaitMs, retryWaitMsCfg);
       if (retryWaitMs > 0) {
         await log(`waiting ${retryWaitMs / 1000}s before retrying with new number`);
         await sleepStoppable(retryWaitMs, stop);

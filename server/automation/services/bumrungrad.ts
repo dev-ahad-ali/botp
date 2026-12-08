@@ -13,7 +13,7 @@ const sleepStoppable = async (ms: number, stop: () => boolean) => {
   if (stop()) throw new Error('Stopped');
 };
 
-const pause = (stop: () => boolean, proxyEnabled = false) => sleepStoppable(proxyEnabled ? 25_000 : 10_000, stop);
+const pause = (stop: () => boolean, ms: number) => sleepStoppable(ms, stop);
 
 /** After submit/code-screen transition and after returning to base URL. */
 const STEP_WAIT_MS = 5_000;
@@ -106,21 +106,23 @@ export const bumrungradService: AutomationService = {
   },
 
   async run(ctx) {
-    const { view, proxyEnabled, stepPause, number, log, stop } = ctx;
+    const { view, proxyEnabled, stepPause, waitMs, number, log, stop } = ctx;
+    const pageSettleMs = waitMs('page_settle');
+    const actionPauseMs = waitMs('action_pause');
 
     await view.goto(this.startUrl);
     await waitForStage(view, 'phone', stop, 90_000);
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
-    await pause(stop);
+    await stepPause(pageSettleMs);
+    await pause(stop, actionPauseMs);
 
     const dialCode = number.dialCode
       ? (number.dialCode.startsWith('+') ? number.dialCode : `+${number.dialCode}`)
       : '';
     const fullNumber = number.full || `${dialCode}${number.national}`;
     await view.evaluate<boolean>(FILL_PHONE, { phone: fullNumber });
-    await pause(stop);
+    await pause(stop, actionPauseMs);
     // Let intl-tel-input/B2C validation settle and auto-detect country.
-    await sleepStoppable(800, stop);
+    await stepPause(waitMs('validation_wait'));
 
     const entered = await view.evaluate<string>(READ_PHONE);
     const digits = (v: string) => (v || '').replace(/\D/g, '');
@@ -132,7 +134,7 @@ export const bumrungradService: AutomationService = {
     await log(`full number entered: ${fullNumber} (country auto-detected by site)`);
 
     // The continue/send-code button can stay disabled briefly while validation runs.
-    const submitDeadline = Date.now() + 25_000;
+    const submitDeadline = Date.now() + Math.max(pageSettleMs, 10_000);
     let submitted = false;
     while (Date.now() < submitDeadline) {
       if (stop()) return;
@@ -144,8 +146,9 @@ export const bumrungradService: AutomationService = {
     await log(`phone submitted: ${fullNumber}`);
 
     // Submission is the success point. The next page can be slow/challenged; don't fail the run.
-    await log('submission complete; waiting 8s before returning to start');
-    await sleepStoppable(8_000, stop);
+    const afterSubmitMs = waitMs('after_submit_wait');
+    await log(`submission complete; waiting ${Math.round(afterSubmitMs/1000)}s before returning to start`);
+    await stepPause(afterSubmitMs);
     if (stop()) return;
 
     await view.goto(this.startUrl);

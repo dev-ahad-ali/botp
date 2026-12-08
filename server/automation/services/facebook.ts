@@ -13,7 +13,7 @@ const sleepStoppable = async (ms: number, stop: () => boolean) => {
   if (stop()) throw new Error('Stopped');
 };
 
-const pause = (stop: () => boolean, proxyEnabled = false) => sleepStoppable(proxyEnabled ? 25_000 : 10_000, stop);
+const pause = (stop: () => boolean, ms: number) => sleepStoppable(ms, stop);
 const STEP_WAIT_MS = 5_000;
 const MAX_NUMBER_RETRIES = 5;
 
@@ -365,7 +365,7 @@ function outcomeFromState(
       return { kind: 'invalid-number', message: state.mobileError || 'Invalid mobile number', waitMs: 0 };
     }
     if (state.registrationError) {
-      return { kind: 'invalid-number', message: state.registrationError, waitMs: STEP_WAIT_MS };
+      return { kind: 'invalid-number', message: state.registrationError, waitMs: 5_000 };
     }
     if (state.otherError) {
       return { kind: 'error', message: state.otherError };
@@ -438,14 +438,17 @@ export const facebookService: AutomationService = {
   usesTempMail: false,
   resetBrowserPerRound: true,
 
-  async waitForStart(view, stop, timeoutMs) {
+  async waitForStart(view, stop, timeoutMs, _proxyEnabled, waitMs) {
     await waitForStage(view, 'form', stop, timeoutMs ?? 90_000);
-    // Wait 5s after the registration form loads (including after each browser reset) before starting.
-    await sleepStoppable(STEP_WAIT_MS, stop);
+    // Wait after the registration form loads (including after each browser reset) before starting.
+    await sleepStoppable(waitMs ? waitMs('step_wait') : 5_000, stop);
   },
 
   async run(ctx) {
-    const { view, proxyEnabled, stepPause, firstName, lastName, password, number, getNumber, log, stop } = ctx;
+    const { view, proxyEnabled, stepPause, waitMs, firstName, lastName, password, number, getNumber, log, stop } = ctx;
+    const pageSettleMs = waitMs('page_settle');
+    const actionPauseMs = waitMs('action_pause');
+    const stepWaitMs = waitMs('step_wait');
 
     // The environment can be applied after the previous reset, so confirm the form
     // and any verification challenge are settled before inspecting or filling it.
@@ -461,14 +464,14 @@ export const facebookService: AutomationService = {
       await view.goto(this.startUrl);
       await waitForStage(view, 'form', stop);
     }
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
+    await stepPause(pageSettleMs);
 
     let currentNumber: NumberInfo = number;
     let mobile = fullNumber(currentNumber);
     if (!mobile) throw new Error('Facebook: full phone number missing from number API response');
 
     await view.evaluate(FILL_TEXT_FIELDS, { firstName, lastName, mobile, password });
-    await pause(stop);
+    await pause(stop, actionPauseMs);
 
     const dob = pickAdultDob();
     const pickedDay = await selectCombobox(view, 'day', { day: dob.day }, stop);
@@ -519,9 +522,9 @@ export const facebookService: AutomationService = {
         await waitForPage(view, stop, {
           label: 'Facebook next page',
           timeoutMs: 90_000,
-          settleMs: STEP_WAIT_MS,
+          settleMs: stepWaitMs,
         });
-        await stepPause(proxyEnabled ? 25_000 : 10_000);
+        await stepPause(pageSettleMs);
         return;
       }
 
@@ -541,8 +544,8 @@ export const facebookService: AutomationService = {
       if (!mobile) throw new Error('Facebook: retry full phone number missing');
 
       await view.evaluate(FILL_MOBILE_AND_PASSWORD, { mobile, password });
-      await pause(stop);
-      await stepPause(proxyEnabled ? 25_000 : 10_000);
+      await pause(stop, actionPauseMs);
+      await stepPause(pageSettleMs);
       if (outcome.waitMs > 0) {
         await log(`waiting ${outcome.waitMs / 1000}s before retrying with new number`);
         await sleepStoppable(outcome.waitMs, stop);

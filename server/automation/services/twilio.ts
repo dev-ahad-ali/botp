@@ -5,18 +5,10 @@ import { waitForPage } from '../wait';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Deliberate pause between steps so the page can settle before the next action. */
 const pause = () => sleep(400);
-/** Stage-1 CAPTCHA needs time to issue its token before the form is submitted. */
-const SIGNUP_CAPTCHA_WAIT_MS = 5_000;
-/** After each phone submission the two-factor page needs a moment to settle. */
-const NUMBER_RETRY_WAIT_MS = 2_000;
-/** Wait before each number submission so the form/CAPTCHA has time to settle. */
-const BEFORE_NUMBER_SUBMIT_MS = 5_000;
 /** Extra numbers tried after the first form-3 submission, before re-authenticating. */
 const FIRST_NUMBER_RETRIES = 3;
 /** Extra numbers tried on form-3 after returning from the login forms. */
 const RETURN_NUMBER_RETRIES = 2;
-/** Login password form needs time for the invisible CAPTCHA to finish. */
-const LOGIN_CAPTCHA_WAIT_MS = 5_000;
 const LOGIN_URL = 'https://auth.twilio.com/login?iss=https%3A%2F%2Flogin.twilio.com%2F';
 
 /** Sleep that aborts quickly so Stop is not delayed by the longer waits. */
@@ -214,8 +206,11 @@ export const twilioService: AutomationService = {
   },
 
   async run(ctx) {
-    const { view, proxyEnabled, stepPause, email, password, firstName, lastName, number, getNumber, getCode, log, stop } = ctx;
+    const { view, proxyEnabled, stepPause, waitMs, email, password, firstName, lastName, number, getNumber, getCode, log, stop } = ctx;
     const fields = { firstName, lastName, email, password };
+    const pageSettleMs = waitMs('page_settle');
+    const actionPauseMs = waitMs('action_pause');
+    const pause = () => stepPause(actionPauseMs);
 
     /** Selects the country, enters the number on form-3 and submits it. */
     const submitNumber = async (next: NumberInfo, label: string) => {
@@ -236,8 +231,8 @@ export const twilioService: AutomationService = {
       }
       await pause();
       // The phone form can be temperamental; give it a moment before each submission.
-      await sleepStoppable(BEFORE_NUMBER_SUBMIT_MS, stop);
-      await stepPause(proxyEnabled ? 25_000 : 10_000);
+      await stepPause(waitMs('before_number_submit'));
+      await stepPause(pageSettleMs);
       if (!await view.evaluate<boolean>(SUBMIT_PHONE)) throw new Error(`Twilio: ${label} send SMS button not found`);
       await log(`${label}: phone submitted: ${next.phone}`, { selectedCountry });
     };
@@ -246,7 +241,7 @@ export const twilioService: AutomationService = {
 
     await view.goto(this.startUrl);
     await waitForStage(view, 'signup', stop, 90_000);
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
+    await stepPause(pageSettleMs);
     await pause();
 
     let read = await view.evaluate<typeof fields & { terms: boolean }>(READ_SIGNUP);
@@ -259,16 +254,16 @@ export const twilioService: AutomationService = {
     if (!matches(read)) throw new Error('Twilio: signup form was not filled correctly');
     await pause();
     if (stop()) return;
-    await sleepStoppable(SIGNUP_CAPTCHA_WAIT_MS, stop);
+    await stepPause(waitMs('signup_captcha_wait'));
     if (stop()) return;
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
+    await stepPause(pageSettleMs);
     if (!await view.evaluate<boolean>(SUBMIT_SIGNUP)) throw new Error('Twilio: signup submit button not found');
     await log('signup form submitted', read);
     await pause();
 
     await waitForStage(view, 'email', stop, 90_000);
     if (stop()) return;
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
+    await stepPause(pageSettleMs);
     await pause();
     await log('waiting for email verification code');
     const code = await getCode();
@@ -278,20 +273,20 @@ export const twilioService: AutomationService = {
     await pause();
     if ((await view.evaluate<string>(READ_CODE)) !== code) throw new Error('Twilio: code was not entered');
     await pause();
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
+    await stepPause(pageSettleMs);
     if (!await view.evaluate<boolean>(SUBMIT_CODE)) throw new Error('Twilio: verify button not found');
     await log(`email code submitted: ${code}`);
     await pause();
 
     await waitForStage(view, 'phone', stop, 90_000);
     if (stop()) return;
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
+    await stepPause(pageSettleMs);
     await pause();
 
     // Form-3: submit the first number, then try three fresh numbers one at a time.
     // A "Too many attempts" error means new numbers are pointless, so skip to login.
     await submitNumber(number, 'form-3');
-    await sleepStoppable(NUMBER_RETRY_WAIT_MS, stop);
+    await stepPause(waitMs('number_retry_wait'));
 
     let tooManyAttempts = await hasTooManyAttempts();
     if (tooManyAttempts) {
@@ -305,7 +300,7 @@ export const twilioService: AutomationService = {
       if (stop()) return;
       await log(`form-3 retry ${i}/${FIRST_NUMBER_RETRIES}: trying ${retry.phone}`);
       await submitNumber(retry, `form-3 retry ${i}`);
-      await stepPause(NUMBER_RETRY_WAIT_MS);
+      await stepPause(waitMs('number_retry_wait'));
       tooManyAttempts = await hasTooManyAttempts();
       if (tooManyAttempts) await log('form-3: too many attempts detected; skipping remaining number retries');
     }
@@ -315,28 +310,29 @@ export const twilioService: AutomationService = {
     await view.goto(LOGIN_URL);
     await waitForStage(view, 'login-email', stop, 90_000);
     if (stop()) return;
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
+    await stepPause(pageSettleMs);
     await pause();
     await view.evaluate<boolean>(FILL_LOGIN_EMAIL, { email });
     await pause();
     if ((await view.evaluate<string>(READ_LOGIN_EMAIL)) !== email) throw new Error('Twilio: login email was not entered');
     await pause();
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
+    await stepPause(pageSettleMs);
     if (!await view.evaluate<boolean>(SUBMIT_LOGIN_EMAIL)) throw new Error('Twilio: login continue button not found');
     await log(`login email submitted: ${email}`);
     await pause();
 
     await waitForStage(view, 'login-password', stop, 90_000);
     if (stop()) return;
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
+    await stepPause(pageSettleMs);
     await pause();
-    await log(`login password form reached; waiting ${LOGIN_CAPTCHA_WAIT_MS / 1000}s for CAPTCHA`);
-    await sleepStoppable(LOGIN_CAPTCHA_WAIT_MS, stop);
+    const loginCaptchaMs = waitMs('login_captcha_wait');
+    await log(`login password form reached; waiting ${Math.round(loginCaptchaMs / 1000)}s for CAPTCHA`);
+    await stepPause(loginCaptchaMs);
     await view.evaluate<boolean>(FILL_LOGIN_PASSWORD, { password });
     await pause();
     if ((await view.evaluate<string>(READ_LOGIN_PASSWORD)) !== password) throw new Error('Twilio: login password was not entered');
     await pause();
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
+    await stepPause(pageSettleMs);
     if (!await view.evaluate<boolean>(SUBMIT_LOGIN_PASSWORD)) throw new Error('Twilio: login password continue button not found');
     await log('login password submitted');
     await pause();
@@ -344,7 +340,7 @@ export const twilioService: AutomationService = {
     // After logging in, form-3 is shown again: try two more fresh numbers.
     await waitForStage(view, 'phone', stop, 90_000);
     if (stop()) return;
-    await stepPause(proxyEnabled ? 25_000 : 10_000);
+    await stepPause(pageSettleMs);
     await pause();
 
     tooManyAttempts = await hasTooManyAttempts();
@@ -358,7 +354,7 @@ export const twilioService: AutomationService = {
       if (stop()) return;
       await log(`returning form-3 retry ${i}/${RETURN_NUMBER_RETRIES}: trying ${retry.phone}`);
       await submitNumber(retry, `returning form-3 retry ${i}`);
-      await stepPause(NUMBER_RETRY_WAIT_MS);
+      await stepPause(waitMs('number_retry_wait'));
       tooManyAttempts = await hasTooManyAttempts();
       if (tooManyAttempts) await log('returning form-3: too many attempts detected; skipping remaining number retries');
       if (i < RETURN_NUMBER_RETRIES && !tooManyAttempts) await waitForStage(view, 'phone', stop, 60_000);
