@@ -9,6 +9,25 @@ const PROFILE_URL = 'https://www.agoda.com/account/profile.html';
 
 type Stage = 'email' | 'name' | 'otp' | 'profile' | 'unknown';
 
+function isAgodaUrl(url: string) {
+  return /agoda[.]com/i.test(url);
+}
+
+function isCanonicalAgodaStart(url: string) {
+  try {
+    const u = new URL(url);
+    if (!/agoda[.]com$/i.test(u.hostname) && !/[.]agoda[.]com$/i.test(u.hostname)) return false;
+    // Keep the exact configured signin/signup URL (ottoken + return params) as canonical.
+    return u.pathname === '/account/signin.html' && u.searchParams.get('option') === 'signup' && !!u.searchParams.get('ottoken');
+  } catch {
+    return false;
+  }
+}
+
+function isAgodaUlSignup(url: string) {
+  return /agoda[.]com\/[a-z-]+\/ul\/login\/signup/i.test(url) || /agoda[.]com\/ul\/login/i.test(url);
+}
+
 const DOC_HELPERS = `
   const winOf = (el) => (el && el.ownerDocument && el.ownerDocument.defaultView) || window;
   const visible = (el) => {
@@ -504,10 +523,13 @@ async function submitPhoneModal(args: {
   log: (msg: string, data?: unknown) => Promise<void>;
   number: { country?: string; countryCode?: string; dialCode?: string; national?: string; nationalFormat?: string; phone: string };
   label: string;
+  waitMs: (key: string) => number;
+  stepPause: (ms?: number) => Promise<void>;
 }) {
-  const { view, stop, log, number, label } = args;
-  await log(`${label}: waiting 15s for phone modal to load`);
-  await sleep(15_000);
+  const { view, stop, log, number, label, waitMs, stepPause } = args;
+  const modalLoadMs = waitMs('phone_modal_load');
+  await log(`${label}: waiting ${Math.round(modalLoadMs / 1000)}s for phone modal to load`);
+  await stepPause(modalLoadMs);
   if (stop()) throw new Error('Stopped');
 
   const modal = await view.evaluate<{ ok: boolean; kind: string | null }>(HAS_PHONE_MODAL).catch(() => ({ ok: false, kind: null }));
@@ -516,36 +538,36 @@ async function submitPhoneModal(args: {
     await log(`${label}: phone modal not detected, clicking Link phone number again`);
     const clicked = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_LINK_PHONE).catch(() => ({ ok: false, reason: 'eval-failed' }));
     if (!clicked.ok) throw new Error(`Agoda: could not open phone modal (${clicked.reason || 'unknown'})`);
-    await sleep(15_000);
+    await stepPause(modalLoadMs);
   }
 
   const dialCode = (number.dialCode || '').replace(/\D/g, '') || (number.phone.match(/^\+?(\d{1,3})/)?.[1] ?? '');
   const national = (number.nationalFormat || number.national || '').trim() || number.phone.replace(/^\+?\d{1,3}/, '').trim();
   await log(`${label}: filling phone modal`, { country: number.country, countryCode: number.countryCode, dialCode, nationalFormat: national });
-  const opened = await view.evaluate<{ ok: boolean; kind?: string; reason?: string }>(OPEN_PHONE_COUNTRY_LIST).catch(() => ({ ok: false, reason: 'eval-failed' }));
+  const opened = await view.evaluate<{ ok: boolean; kind?: string; reason?: string }>(OPEN_PHONE_COUNTRY_LIST).catch(() => ({ ok: false, reason: 'eval-failed' } as { ok: boolean; kind?: string; reason?: string }));
   if (!opened.ok) throw new Error(`Agoda: could not open country list (${opened.reason || 'unknown'})`);
-  await sleep(500);
+  await stepPause(waitMs('country_list_open'));
   const selected = await view.evaluate<{ ok: boolean; country?: string; reason?: string }>(SELECT_PHONE_COUNTRY, {
     countryName: number.country || '',
     countryCode: number.countryCode || '',
     dialCode,
-  }).catch(() => ({ ok: false, reason: 'eval-failed' }));
+  }).catch(() => ({ ok: false, reason: 'eval-failed' } as { ok: boolean; country?: string; reason?: string }));
   if (!selected.ok) throw new Error(`Agoda: could not select phone country (${selected.reason || 'unknown'})`);
   await log(`${label}: selected phone country`, { country: selected.country, picker: opened.kind });
-  await sleep(300);
+  await stepPause(waitMs('after_country_select'));
   const filled = await view.evaluate<{ ok: boolean; phoneSet: boolean }>(FILL_PHONE_MODAL, { nationalNumber: national })
     .catch(() => ({ ok: false, phoneSet: false }));
   if (!filled.phoneSet) throw new Error('Agoda: phone number input not found in modal');
   await log(`${label}: modal filled`, filled);
 
-  await sleep(800);
+  await stepPause(waitMs('before_phone_submit'));
   const submitted = await view.evaluate<{ ok: boolean; reason?: string; text?: string; via?: string }>(SUBMIT_PHONE_MODAL).catch(() => ({ ok: false, reason: 'eval-failed' }));
   if (!submitted.ok) throw new Error(`Agoda: phone modal submit not found (${submitted.reason || 'unknown'})`);
   await log(`${label}: submitted phone modal`, submitted);
 
-  await sleep(3000);
+  await stepPause(waitMs('after_phone_submit'));
   await view.evaluate(CLOSE_PHONE_MODAL).catch(() => null);
-  await sleep(500);
+  await stepPause(waitMs('after_modal_close'));
 }
 
 export const agodaService: AutomationService = {
@@ -557,15 +579,26 @@ export const agodaService: AutomationService = {
 
   async waitForStart(view, stop, timeoutMs = 90_000, proxyEnabled = false) {
     await waitForAgodaReady(view, 'any', stop, timeoutMs, proxyEnabled);
+    const url = view.url();
+    if (isAgodaUlSignup(url) && !isCanonicalAgodaStart(url)) {
+      await view.goto(BASE_URL);
+      await waitForAgodaReady(view, 'email', stop, timeoutMs, proxyEnabled);
+    }
   },
 
   async run(ctx) {
-    const { view, log, stop, email, firstName, lastName, number, getNumber, getCode, proxyEnabled, stepPause } = ctx;
-    const submitPauseMs = proxyEnabled ? 25_000 : 10_000;
+    const { view, log, stop, email, firstName, lastName, number, getNumber, getCode, proxyEnabled, stepPause, waitMs } = ctx;
+    const pageSettleMs = waitMs('page_settle');
 
     // Form 1: email
     await waitForAgodaReady(view, 'any', stop, 90_000, proxyEnabled);
     if (stop()) throw new Error('Stopped');
+    const currentUrl = view.url();
+    if (isAgodaUlSignup(currentUrl) && !isCanonicalAgodaStart(currentUrl)) {
+      await log('Agoda: redirected to UL signup URL, restoring configured base URL', { url: currentUrl });
+      await view.goto(BASE_URL);
+      await waitForAgodaReady(view, 'email', stop, 90_000, proxyEnabled);
+    }
     let stage = await readStage(view);
     if (stage === 'unknown') {
       await waitForAgodaReady(view, 'email', stop, 30_000, proxyEnabled).catch(() => undefined);
@@ -602,7 +635,7 @@ export const agodaService: AutomationService = {
       await log('filling Agoda signup email');
       const filledEmail = await view.evaluate<{ ok: boolean; reason?: string }>(FILL_EMAIL, email);
       if (!filledEmail.ok) throw new Error(`Agoda: ${filledEmail.reason || 'email input not found'}`);
-      await stepPause(submitPauseMs);
+      await stepPause(pageSettleMs);
       if (stop()) throw new Error('Stopped');
       const clicked = await view.evaluate<{ ok: boolean; reason?: string; text?: string }>(CLICK_CONTINUE);
       if (!clicked.ok) throw new Error(`Agoda: ${clicked.reason || 'continue not found'}`);
@@ -618,12 +651,12 @@ export const agodaService: AutomationService = {
         stage = await readStage(view);
       }
       if (stage === 'name') {
-        await sleep(2000);
+        await stepPause(waitMs('before_name_fill'));
         await log(`filling Agoda name: ${firstName} ${lastName}`);
         const filledName = await view.evaluate<{ ok: boolean; reason?: string }>(FILL_NAME, { firstName, lastName });
         if (!filledName.ok) throw new Error(`Agoda: ${filledName.reason || 'name inputs not found'}`);
-        await sleep(1000);
-        await stepPause(proxyEnabled ? 10_000 : 2_000);
+        await stepPause(waitMs('after_name_fill'));
+        await stepPause(waitMs('name_submit_settle'));
         if (stop()) throw new Error('Stopped');
         const cont = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_CONTINUE);
         if (!cont.ok) throw new Error(`Agoda: ${cont.reason || 'continue not found on name form'}`);
@@ -644,15 +677,58 @@ export const agodaService: AutomationService = {
       if (stop()) throw new Error('Stopped');
       const clean = String(code).replace(/\D/g, '').slice(0, 6);
       if (clean.length < 6) throw new Error(`Agoda: invalid OTP received (${code})`);
-      await log(`submitting Agoda OTP: ${clean}`);
-      const filledOtp = await view.evaluate<{ ok: boolean; reason?: string; mode?: string }>(FILL_OTP, clean);
-      if (!filledOtp.ok) throw new Error(`Agoda: ${filledOtp.reason || 'otp input not found'}`);
-      await stepPause(proxyEnabled ? 10_000 : 2_000);
-      if (stop()) throw new Error('Stopped');
-      // Some OTP forms auto-submit; try continue if present.
-      await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_CONTINUE).catch(() => ({ ok: false, reason: 'no-continue' }));
-      await pause();
-      await sleep(3000);
+
+      // While waiting for the email code the SPA can re-render or redirect (more common with proxy/browser env).
+      // Do not navigate/reset here; try to submit OTP on the current page.
+      let otpStage = await readStage(view);
+      if (otpStage !== 'otp' && otpStage !== 'profile') {
+        await waitForAgodaReady(view, 'any', stop, 15_000, proxyEnabled).catch(() => undefined);
+        otpStage = await readStage(view);
+      }
+      if (otpStage !== 'otp' && otpStage !== 'profile') {
+        await log(`Agoda: stage after OTP fetch is ${otpStage}; waiting for OTP form`, { url: view.url() });
+        const deadline = Date.now() + 30_000;
+        while (Date.now() < deadline && otpStage !== 'otp' && otpStage !== 'profile') {
+          if (stop()) throw new Error('Stopped');
+          // Some env/proxy renders confuse stage detection; probe OTP inputs directly only when stage is unknown.
+          if (otpStage === 'unknown' && isAgodaUrl(view.url())) {
+            const probe = await view.evaluate<{ ok: boolean; reason?: string; mode?: string }>(FILL_OTP, clean).catch(() => ({ ok: false, reason: 'eval-failed' } as { ok: boolean; reason?: string; mode?: string }));
+            if (probe.ok) {
+              await log(`Agoda: OTP inputs filled while stage=${otpStage}`, { url: view.url(), mode: probe.mode || null });
+              await stepPause(waitMs('otp_submit_settle'));
+              if (stop()) throw new Error('Stopped');
+              await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_CONTINUE).catch(() => ({ ok: false, reason: 'no-continue' }));
+              await pause();
+              await stepPause(waitMs('after_otp_to_profile'));
+              otpStage = 'profile'; // mark handled
+              break;
+            }
+          }
+          await sleep(1000);
+          otpStage = await readStage(view);
+        }
+        if (otpStage !== 'otp' && otpStage !== 'profile') {
+          throw new Error(`Agoda: OTP form not ready after receiving code (stage: ${otpStage}, url: ${view.url()})`);
+        }
+      }
+      if (otpStage === 'profile') {
+        await log('Agoda: continuing after OTP/profile stage');
+      } else if (otpStage === 'otp') {
+        await log(`submitting Agoda OTP: ${clean}`);
+        const filledOtp = await view.evaluate<{ ok: boolean; reason?: string; mode?: string }>(FILL_OTP, clean);
+        if (!filledOtp.ok) {
+          // One recovery attempt for transient SPA re-render.
+          await sleep(1000);
+          const retryFill = await view.evaluate<{ ok: boolean; reason?: string; mode?: string }>(FILL_OTP, clean).catch(() => ({ ok: false, reason: 'eval-failed' } as { ok: boolean; reason?: string; mode?: string }));
+          if (!retryFill.ok) throw new Error(`Agoda: ${filledOtp.reason || retryFill.reason || 'otp input not found'}`);
+        }
+        await stepPause(waitMs('otp_submit_settle'));
+        if (stop()) throw new Error('Stopped');
+        // Some OTP forms auto-submit; try continue if present.
+        await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_CONTINUE).catch(() => ({ ok: false, reason: 'no-continue' }));
+        await pause();
+        await stepPause(waitMs('after_otp_to_profile'));
+      }
     }
 
     // Go to profile page after OTP/signup.
@@ -662,7 +738,7 @@ export const agodaService: AutomationService = {
 
     // Form 4/5: link phone twice
     const first = number;
-    await sleep(3000);
+    await stepPause(waitMs('before_link_click'));
     await log('clicking Link phone number (first)');
     let clicked = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_LINK_PHONE);
     if (!clicked.ok) {
@@ -670,14 +746,14 @@ export const agodaService: AutomationService = {
       clicked = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_LINK_PHONE);
       if (!clicked.ok) throw new Error(`Agoda: ${clicked.reason || 'Link phone number button not found'}`);
     }
-    await submitPhoneModal({ view, stop, log, number: first, label: 'first phone' });
+    await submitPhoneModal({ view, stop, log, number: first, label: 'first phone', waitMs, stepPause });
 
     if (stop()) throw new Error('Stopped');
     // get another number
     await log('fetching second number for Agoda phone link');
     const second = await getNumber();
     await log(`second phone fetched: ${second.phone}`, { country: second.country, countryCode: second.countryCode, dialCode: second.dialCode, nationalFormat: (second as any).nationalFormat || second.national });
-    await sleep(3000);
+    await stepPause(waitMs('before_link_click'));
     await log('clicking Link phone number (second)');
     clicked = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_LINK_PHONE);
     if (!clicked.ok) {
@@ -685,7 +761,7 @@ export const agodaService: AutomationService = {
       clicked = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_LINK_PHONE);
       if (!clicked.ok) throw new Error(`Agoda: ${clicked.reason || 'Link phone number button not found (second)'}`);
     }
-    await submitPhoneModal({ view, stop, log, number: second, label: 'second phone' });
+    await submitPhoneModal({ view, stop, log, number: second, label: 'second phone', waitMs, stepPause });
 
     await log('Agoda round completed');
   },
