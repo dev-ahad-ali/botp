@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button, Card, Field, Input, Select } from "../components/ui";
 import { countryFromPrefix } from "../lib/countries";
 import { api, type Provider, type Range, type Service } from "../lib/ipc";
+import { SERVICE_WAIT_DEFS, getWaitDefaultSec, waitSettingKey } from "../lib/waitSteps";
 
 type Props = { onOpenSite?: () => void };
 
@@ -547,6 +548,64 @@ export default function ConfigTab({ onOpenSite }: Props) {
                         Country is detected from the range prefix; type in the second field to
                         override it.
                     </p>
+                </Card>
+
+                <Card title="Automation wait times (seconds)" className="md:col-span-2">
+                    <p className="mb-3 text-xs text-muted-foreground">
+                        Set wait/delay for each step per service. Values are in seconds (example: <code>5</code> = 5 seconds).
+                        <strong> Env ON</strong> is used when browser environment/proxy mode is enabled for that service.
+                        <strong> Env OFF</strong> is used when it is disabled. Leave empty to use the default.
+                    </p>
+                    <div className="space-y-4">
+                        {SERVICE_WAIT_DEFS.filter((def) => def.service === "__engine" || services.some((svc) => svc.key === def.service) || selectedServiceKeys.includes(def.service) || services.length === 0).map((def) => {
+                            const visible = def.service === "__engine" || services.length === 0 || selectedServiceKeys.length === 0 || selectedServiceKeys.includes(def.service) || services.some((svc) => svc.key === def.service);
+                            if (!visible) return null;
+                            return (
+                                <div key={def.service} className="rounded-md border border-border p-3">
+                                    <div className="mb-2 text-sm font-medium">{def.label}</div>
+                                    <div className="space-y-2">
+                                        <div className="grid grid-cols-[minmax(0,1fr)_90px_90px] gap-2 px-1 text-[11px] text-muted-foreground">
+                                            <span>Step</span>
+                                            <span>Env ON (s)</span>
+                                            <span>Env OFF (s)</span>
+                                        </div>
+                                        {def.steps.map((step) => {
+                                            const envKey = waitSettingKey(def.service, step.key, "env");
+                                            const noEnvKey = waitSettingKey(def.service, step.key, "noenv");
+                                            const envDefault = getWaitDefaultSec(def.service, step.key, "env");
+                                            const noEnvDefault = getWaitDefaultSec(def.service, step.key, "noenv");
+                                            return (
+                                                <div key={step.key} className="grid grid-cols-[minmax(0,1fr)_90px_90px] items-center gap-2">
+                                                    <div className="min-w-0">
+                                                        <div className="truncate text-xs font-medium" title={step.label}>{step.label}</div>
+                                                        <div className="text-[11px] text-muted-foreground">default: {envDefault}s / {noEnvDefault}s</div>
+                                                    </div>
+                                                    <input
+                                                        type="number"
+                                                        min={0}
+                                                        step="0.5"
+                                                        className="w-full rounded border border-border bg-background px-2 py-1 text-xs"
+                                                        value={draft[envKey] ?? String(envDefault ?? 0)}
+                                                        onChange={(e) => set(envKey, e.target.value)}
+                                                        aria-label={`${def.label} ${step.label} env on seconds`}
+                                                    />
+                                                    <input
+                                                        type="number"
+                                                        min={0}
+                                                        step="0.5"
+                                                        className="w-full rounded border border-border bg-background px-2 py-1 text-xs"
+                                                        value={draft[noEnvKey] ?? String(noEnvDefault ?? 0)}
+                                                        onChange={(e) => set(noEnvKey, e.target.value)}
+                                                        aria-label={`${def.label} ${step.label} env off seconds`}
+                                                    />
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
                 </Card>
 
                 <Card title="Browser environment" className="md:col-span-2">

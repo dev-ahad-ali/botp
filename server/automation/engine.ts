@@ -11,10 +11,10 @@ import * as serviceView from '../../electron/serviceView';
 import { buildBrowserEnvironment, newProxySession } from './environment';
 import { SERVICES } from './registry';
 import type { AutomationEvent, AutomationService, ServiceView } from './types';
+import { getWaitMs } from './waits';
 
 /** Defaults; per-service overrides come from config. */
 const DEFAULT_SERVICE_BATCH_SIZE = 5;
-const BROWSER_RESET_PAUSE_MS = 60_000;
 const ROUND_MAX_RETRIES = 3;
 
 const serviceRoundsKey = (serviceKey: string) => `service_rounds_${serviceKey}`;
@@ -62,19 +62,19 @@ const parseIds = (value?: string) =>
 const serviceRangesKey = (serviceKey: string) => `service_ranges_${serviceKey}`;
 
 /** Returns the service view to its configured start URL and waits for the stage-1 form. */
-async function resetService(service: AutomationService, view: ServiceView, proxyEnabled: boolean) {
+async function resetService(service: AutomationService, view: ServiceView, proxyEnabled: boolean, cfg: Record<string, string>) {
   await stoppable(serviceView.reset());
-  await wait(400);
+  await wait(getWaitMs(cfg, '__engine', 'after_browser_reset', proxyEnabled));
   if (shouldStop) throw new Error('Stopped');
-  await service.waitForStart?.(view, () => shouldStop, 90_000, proxyEnabled);
+  await service.waitForStart?.(view, () => shouldStop, 90_000, proxyEnabled, (stepKey) => getWaitMs(cfg, service.key, stepKey, proxyEnabled));
 }
 
 /** Destroys and recreates the embedded browser session, then waits for the stage-1 form. */
-async function resetBrowserForRound(service: AutomationService, view: ServiceView, proxyEnabled: boolean) {
+async function resetBrowserForRound(service: AutomationService, view: ServiceView, proxyEnabled: boolean, cfg: Record<string, string>) {
   await stoppable(resetBrowserViews({ includeTempMail: service.usesTempMail !== false }));
-  await wait(400);
+  await wait(getWaitMs(cfg, '__engine', 'after_browser_reset', proxyEnabled));
   if (shouldStop) throw new Error('Stopped');
-  await service.waitForStart?.(view, () => shouldStop, 90_000, proxyEnabled);
+  await service.waitForStart?.(view, () => shouldStop, 90_000, proxyEnabled, (stepKey) => getWaitMs(cfg, service.key, stepKey, proxyEnabled));
 }
 
 const isEnvEnabled = (cfg: Record<string, string>, serviceKey?: string) => {
@@ -224,9 +224,9 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
         // Start this service batch from a clean form (or fresh session for per-round reset services).
         const proxyEnabled = isProxyEnabled(cfg, service.key);
         if (service.resetBrowserPerRound) {
-          await resetBrowserForRound(service, view, proxyEnabled);
+          await resetBrowserForRound(service, view, proxyEnabled, cfg);
         } else {
-          await resetService(service, view, proxyEnabled);
+          await resetService(service, view, proxyEnabled, cfg);
         }
         if (shouldStop) break;
 
@@ -256,12 +256,12 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
               emit({ type: 'log', runId: 0, message: `${service.name}: retrying round ${round + 1}/${serviceBatchSize} (attempt ${roundRetries + 1}/${ROUND_MAX_RETRIES + 1})` });
               try {
                 await resetBrowserViews({ includeTempMail: usesTempMail });
-                await wait(1500);
                 const proxyEnabledRetry = isProxyEnabled(cfg, service.key);
+                await wait(getWaitMs(cfg, '__engine', 'after_browser_reset', proxyEnabledRetry));
                 if (service.resetBrowserPerRound) {
-                  await resetBrowserForRound(service, view, proxyEnabledRetry);
+                  await resetBrowserForRound(service, view, proxyEnabledRetry, cfg);
                 } else {
-                  await resetService(service, view, proxyEnabledRetry);
+                  await resetService(service, view, proxyEnabledRetry, cfg);
                 }
                 if (usesTempMail) {
                   await ensureTempMailAddress('retry');
@@ -350,13 +350,15 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
                 await log(`browser environment failed: ${message}`);
               }
 
-              const stepPause = async (baseMs = 400) => {
-                await wait(baseMs);
+              const stepPause = async (ms = 400) => {
+                await wait(ms);
               };
+              const waitMs = (stepKey: string) => getWaitMs(cfg, service.key, stepKey, proxyEnabled);
               const outcome = await service.run({
                 view,
                 proxyEnabled,
                 stepPause,
+                waitMs,
                 email: address,
                 password: randomPassword(16),
                 firstName: randomFirstName(),
@@ -422,14 +424,14 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
               if (!shouldStop && shouldMidReset) {
                 try {
                   if (service.resetBrowserPerRound || resetEvery > 0) {
-                    await resetBrowserForRound(service, view, proxyEnabled);
+                    await resetBrowserForRound(service, view, proxyEnabled, cfg);
                     await log('browser reset to signup form');
                   } else {
-                    await resetService(service, view, proxyEnabled);
+                    await resetService(service, view, proxyEnabled, cfg);
                     await log('service reset to signup form');
                   }
                   roundsSinceReset = 0;
-                  await wait(500);
+                  await wait(getWaitMs(cfg, '__engine', 'after_browser_reset', proxyEnabled));
                 } catch (err) {
                   if (shouldStop) break;
                   const message = err instanceof Error ? err.message : String(err);
@@ -466,8 +468,9 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
             serviceView.rememberStartUrl(next.startUrl);
             await resetBrowserViews({ includeTempMail: next.usesTempMail !== false }).catch(() => undefined);
             await serviceView.openSite(next.startUrl).catch(() => undefined);
-            emit({ type: 'log', runId: 0, message: `switched service tab to ${next.name} (${next.startUrl}); waiting 60s for page/captcha load` });
-            await wait(BROWSER_RESET_PAUSE_MS);
+            const switchMs = getWaitMs(cfg, '__engine', 'service_switch', isProxyEnabled(cfg, next.key));
+            emit({ type: 'log', runId: 0, message: `switched service tab to ${next.name} (${next.startUrl}); waiting ${Math.round(switchMs/1000)}s for page/captcha load` });
+            await wait(switchMs);
             continue;
           } else {
             emit({ type: 'log', runId: 0, message: `${service.name}: exhausted retries; single service selected, stopping automation` });
@@ -489,8 +492,9 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
           serviceView.rememberStartUrl(next.startUrl);
           await resetBrowserViews({ includeTempMail: next.usesTempMail !== false });
           await serviceView.openSite(next.startUrl).catch(() => undefined);
-          emit({ type: 'log', runId: 0, message: `switched service tab to ${next.name} (${next.startUrl}); waiting 60s for page/captcha load` });
-          await wait(BROWSER_RESET_PAUSE_MS);
+          const switchMs = getWaitMs(cfg, '__engine', 'service_switch', isProxyEnabled(cfg, next.key));
+          emit({ type: 'log', runId: 0, message: `switched service tab to ${next.name} (${next.startUrl}); waiting ${Math.round(switchMs/1000)}s for page/captcha load` });
+          await wait(switchMs);
         }
       }
     }
