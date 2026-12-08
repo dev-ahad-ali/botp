@@ -803,16 +803,35 @@ export const agodaService: AutomationService = {
     if (stop()) throw new Error('Stopped');
     await log('Agoda profile page ready');
 
+    const waitAndClickLinkPhone = async (label: string) => {
+      const deadline = Date.now() + 45_000;
+      let lastReason = 'link-phone-not-found';
+      while (Date.now() < deadline) {
+        if (stop()) throw new Error('Stopped');
+        const stageNow = await readStage(view).catch(() => 'unknown' as Stage);
+        if (stageNow !== 'profile' && /agoda\.com\/account\/profile\.html/i.test(view.url())) {
+          // Profile URL is correct but content still mounting; keep waiting.
+        }
+        const clicked = await view.evaluate<{ ok: boolean; reason?: string; text?: string }>(CLICK_LINK_PHONE).catch(() => ({ ok: false, reason: 'eval-failed', text: '' } as { ok: boolean; reason?: string; text?: string }));
+        if (clicked.ok) {
+          await log(`${label}: clicked link phone button`, { text: clicked.text || null, url: view.url() });
+          return;
+        }
+        lastReason = clicked.reason || lastReason;
+        await sleep(1000);
+      }
+      // Final attempt after one more readiness wait.
+      await waitForAgodaReady(view, 'profile', stop, 15_000, proxyEnabled).catch(() => undefined);
+      const clicked = await view.evaluate<{ ok: boolean; reason?: string; text?: string }>(CLICK_LINK_PHONE).catch(() => ({ ok: false, reason: 'eval-failed', text: '' } as { ok: boolean; reason?: string; text?: string }));
+      if (!clicked.ok) throw new Error(`Agoda: ${clicked.reason || lastReason} (${label}, url: ${view.url()})`);
+      await log(`${label}: clicked link phone button`, { text: clicked.text || null, url: view.url() });
+    };
+
     // Form 4/5: link phone twice
     const first = number;
     await stepPause(waitMs('before_link_click'));
-    await log('clicking Link phone number (first)');
-    let clicked = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_LINK_PHONE);
-    if (!clicked.ok) {
-      await waitForAgodaReady(view, 'profile', stop, 30_000, proxyEnabled);
-      clicked = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_LINK_PHONE);
-      if (!clicked.ok) throw new Error(`Agoda: ${clicked.reason || 'Link phone number button not found'}`);
-    }
+    await log('clicking Link phone number (first)', { url: view.url() });
+    await waitAndClickLinkPhone('first phone');
     await submitPhoneModal({ view, stop, log, number: first, label: 'first phone', waitMs, stepPause });
 
     if (stop()) throw new Error('Stopped');
@@ -821,13 +840,8 @@ export const agodaService: AutomationService = {
     const second = await getNumber();
     await log(`second phone fetched: ${second.phone}`, { country: second.country, countryCode: second.countryCode, dialCode: second.dialCode, nationalFormat: (second as any).nationalFormat || second.national });
     await stepPause(waitMs('before_link_click'));
-    await log('clicking Link phone number (second)');
-    clicked = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_LINK_PHONE);
-    if (!clicked.ok) {
-      await waitForAgodaReady(view, 'profile', stop, 30_000, proxyEnabled);
-      clicked = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_LINK_PHONE);
-      if (!clicked.ok) throw new Error(`Agoda: ${clicked.reason || 'Link phone number button not found (second)'}`);
-    }
+    await log('clicking Link phone number (second)', { url: view.url() });
+    await waitAndClickLinkPhone('second phone');
     await submitPhoneModal({ view, stop, log, number: second, label: 'second phone', waitMs, stepPause });
 
     await log('Agoda round completed');
