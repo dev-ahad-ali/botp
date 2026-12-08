@@ -509,12 +509,47 @@ async function waitForSpecificStage(view: ServiceView, wanted: Stage, stop: () =
   throw new Error(`Agoda: timed out waiting for ${wanted} form (current stage: ${finalStage}, url: ${view.url()})`);
 }
 
-async function ensureProfile(view: ServiceView, stop: () => boolean, proxyEnabled: boolean, log: (m: string) => Promise<void>) {
-  const stage = await readStage(view);
-  if (stage === 'profile') return;
-  await log(`opening profile page: ${PROFILE_URL}`);
-  await view.goto(PROFILE_URL);
-  await waitForAgodaReady(view, 'profile', stop, 90_000, proxyEnabled);
+async function ensureProfile(view: ServiceView, stop: () => boolean, proxyEnabled: boolean, log: (m: string, data?: unknown) => Promise<void>) {
+  const isProfileUrl = () => /agoda\.com\/account\/profile\.html/i.test(view.url());
+
+  const waitForProfileUrl = async (timeoutMs: number) => {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (stop()) throw new Error('Stopped');
+      if (isProfileUrl()) {
+        // Give the page a moment to render profile controls, but URL match is the primary success signal.
+        await waitForAgodaReady(view, 'profile', stop, 15_000, proxyEnabled).catch(() => undefined);
+        if (isProfileUrl()) return;
+      }
+      await sleep(500);
+    }
+    throw new Error(`Agoda: profile URL not ready (${view.url()})`);
+  };
+
+  if (isProfileUrl()) {
+    await waitForAgodaReady(view, 'profile', stop, 30_000, proxyEnabled).catch(() => undefined);
+    if (isProfileUrl()) return;
+  }
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    if (stop()) throw new Error('Stopped');
+    await log(`opening profile page (${attempt}/2): ${PROFILE_URL}`, { from: view.url() });
+    await view.goto(PROFILE_URL).catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      // Navigation errors can be transient during SPA redirects; we'll re-check URL below.
+      return msg;
+    });
+    try {
+      await waitForProfileUrl(90_000);
+      return;
+    } catch (err) {
+      if (stop()) throw err;
+      const msg = err instanceof Error ? err.message : String(err);
+      await log(`Agoda: profile navigation attempt ${attempt} did not settle`, { error: msg, url: view.url() });
+      if (attempt === 2) throw err;
+      await sleep(1500);
+    }
+  }
 }
 
 async function submitPhoneModal(args: {
@@ -749,6 +784,21 @@ export const agodaService: AutomationService = {
     }
 
     // Go to profile page after OTP/signup.
+    if (!/agoda\.com\/account\/profile\.html/i.test(view.url())) {
+      const postOtpDeadline = Date.now() + 15_000;
+      while (Date.now() < postOtpDeadline) {
+        if (stop()) throw new Error('Stopped');
+        const s = await readStage(view).catch(() => 'unknown' as const);
+        const u = view.url();
+        if (s === 'profile' || /agoda\.com\/account\/profile\.html/i.test(u)) break;
+        // If still on auth/otp page, give it time to finish login redirect.
+        if (s === 'otp' || isAgodaUlSignup(u) || /\/account\/signin/i.test(u)) {
+          await sleep(1000);
+          continue;
+        }
+        break;
+      }
+    }
     await ensureProfile(view, stop, proxyEnabled, log);
     if (stop()) throw new Error('Stopped');
     await log('Agoda profile page ready');
