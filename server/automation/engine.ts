@@ -354,27 +354,41 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
                 await wait(ms);
               };
               const waitMs = (stepKey: string) => getWaitMs(cfg, service.key, stepKey, proxyEnabled);
+              const firstName = randomFirstName();
+              const lastName = randomLastName();
+              const password = randomPassword(16);
+              const getNextNumber = async () => {
+                const retry = await stoppable(getNumber({ url: cfg.number_api_url, headerRaw: cfg.number_api_header, rid: range.prefix }));
+                if (shouldStop) throw new Error('Stopped');
+                await log(`retry phone fetched: ${retry.phone}`, {
+                  country: retry.country,
+                  countryCode: retry.countryCode,
+                  dialCode: retry.dialCode,
+                });
+                return retry;
+              };
               const outcome = await service.run({
                 view,
                 proxyEnabled,
                 stepPause,
                 waitMs,
                 email: address,
-                password: randomPassword(16),
-                firstName: randomFirstName(),
-                lastName: randomLastName(),
+                password,
+                firstName,
+                lastName,
                 number,
                 rangeDisplay: range.display,
-                getNumber: async () => {
-                  const retry = await stoppable(getNumber({ url: cfg.number_api_url, headerRaw: cfg.number_api_header, rid: range.prefix }));
-                  if (shouldStop) throw new Error('Stopped');
-                  await log(`retry phone fetched: ${retry.phone}`, {
-                    country: retry.country,
-                    countryCode: retry.countryCode,
-                    dialCode: retry.dialCode,
-                  });
-                  return retry;
-                },
+                getNumber: getNextNumber,
+                getNextNumber,
+                registration: { firstName, lastName, password },
+                tempMail: usesTempMail ? {
+                  address,
+                  waitForCode: (timeoutMs?: number) => stoppable(tempMail.waitForCode(timeoutMs ?? 180_000)) as Promise<any>,
+                  waitForTwilioCode: (timeoutMs?: number) => stoppable(tempMail.waitForTwilioCode(timeoutMs ?? 180_000)) as Promise<any>,
+                  waitForAgodaCode: (timeoutMs?: number) => stoppable(tempMail.waitForAgodaCode(timeoutMs ?? 180_000)) as Promise<any>,
+                  waitForStripeCode: (timeoutMs?: number) => stoppable((tempMail as any).waitForStripeCode(timeoutMs ?? 180_000)) as Promise<any>,
+                  waitForStripeVerifyLink: (timeoutMs?: number) => stoppable((tempMail as any).waitForStripeVerifyLink(timeoutMs ?? 180_000)) as Promise<any>,
+                } : undefined,
                 getCode: async () => {
                   if (!usesTempMail) throw new Error('This service does not use email verification');
                   emit({ type: 'stage', stage: 'email-code' });
@@ -386,9 +400,12 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
                   } else if (service.key === 'twilio') {
                     const found = await stoppable(tempMail.waitForTwilioCode(180_000));
                     code = found.code;
+                  } else if (service.key === 'stripe') {
+                    const found = await stoppable((tempMail as any).waitForStripeCode(180_000));
+                    code = (found as any).code;
                   } else {
                     const found = await stoppable(tempMail.waitForCode(180_000));
-                    code = typeof found === 'string' ? found : found.code;
+                    code = typeof found === 'string' ? found : (found as any).code;
                   }
                   if (shouldStop) throw new Error('Stopped');
                   emit({ type: 'temp:code', code });
@@ -398,6 +415,9 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
                 },
                 log,
                 stop: () => shouldStop,
+                waitForStart: async () => {
+                  if (service.waitForStart) await service.waitForStart(view, () => shouldStop, 120_000, proxyEnabled, (stepKey: string) => getWaitMs(cfg, service.key, stepKey, proxyEnabled));
+                },
               });
 
               if (shouldStop) throw new Error('Stopped');

@@ -94,6 +94,31 @@ export const SERVICE_WAIT_DEFS: ServiceWaitDef[] = [
       S('step_wait', 'Step wait (form ready / next page settle)', 5, 5),
     ],
   },
+  {
+    service: 'stripe',
+    label: 'Stripe',
+    steps: [
+      S('register_settle', 'Register form settle before fill', 25, 10),
+      S('before_register_submit', 'Before create account submit', 1, 1),
+      S('before_verify_email_wait', 'Before waiting for Stripe verify email', 1, 1),
+      S('before_open_verify_link', 'Before opening verify-email link', 1, 1),
+      S('after_verify_link_load', 'After verify-email page loads', 2, 2),
+      S('after_email_verified_click', 'After Done/Go to dashboard click', 2, 2),
+      S('business_settle', 'Business form settle before fill', 2, 2),
+      S('before_business_continue', 'Before business Continue click', 1, 1),
+      S('before_open_settings', 'Before opening Stripe settings URL', 1, 1),
+      S('settings_settle', 'Settings page settle', 2, 2),
+      S('personal_settle', 'Personal details page settle', 2, 2),
+      S('after_add_contact_click', 'After Add contact phone number click', 2, 2),
+      S('before_phone_code_fill', 'Before entering phone verification code', 1, 1),
+      S('after_phone_code_submit', 'After phone verification code auto-submit', 2, 2),
+      S('before_phone_fill', 'Before filling phone number', 1, 1),
+      S('before_phone_submit', 'Before phone number submit', 1, 1),
+      S('after_phone_submit', 'After phone number submit', 1, 1),
+      S('after_phone_submit_wait', 'Wait after phone submit before Back/next number', 3, 3),
+      S('before_next_phone_round', 'Before next phone-number round', 1, 1),
+    ],
+  },
 ];
 
 export function waitSettingKey(service: string, step: string, mode: 'env' | 'noenv') {

@@ -62,6 +62,11 @@ async function main() {
       create: { key: 'agoda', name: 'Agoda', enabled: true },
       update: { name: 'Agoda', enabled: true },
     }),
+    prisma.service.upsert({
+      where: { key: 'stripe' },
+      create: { key: 'stripe', name: 'Stripe', enabled: true },
+      update: { name: 'Stripe', enabled: true },
+    }),
   ]);
 
   const sites = [

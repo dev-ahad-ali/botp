@@ -42,9 +42,21 @@ export type RunContext = {
   rangeDisplay: string;
   /** Fetches another number from the same range, for services that retry phone submissions. */
   getNumber: () => Promise<NumberInfo>;
+  /** Alias for getNumber (newer services). */
+  getNextNumber: () => Promise<NumberInfo>;
   getCode: () => Promise<string>;
+  registration: { firstName: string; lastName: string; password: string };
+  tempMail?: {
+    address: string;
+    waitForCode: (timeoutMs?: number) => Promise<{ code: string; message?: { subject?: string; preview?: string; body?: string } } | string>;
+    waitForTwilioCode: (timeoutMs?: number) => Promise<{ code: string; message?: { subject?: string; preview?: string; body?: string } }>;
+    waitForAgodaCode: (timeoutMs?: number) => Promise<{ code: string; message?: { subject?: string; preview?: string; body?: string } }>;
+    waitForStripeCode: (timeoutMs?: number) => Promise<{ code: string; message?: { subject?: string; preview?: string; body?: string } }>;
+    waitForStripeVerifyLink: (timeoutMs?: number) => Promise<{ url: string; message?: { subject?: string; preview?: string; body?: string } }>;
+  };
   log: (msg: string, data?: unknown) => Promise<void>;
   stop: () => boolean;
+  waitForStart?: (stage?: string) => Promise<void>;
 };
 
 export interface AutomationService {

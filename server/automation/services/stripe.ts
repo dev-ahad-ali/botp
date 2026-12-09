@@ -1,0 +1,490 @@
+import type { AutomationService, ServiceView } from '../types';
+import { waitForPage } from '../wait';
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const pause = () => sleep(400);
+
+const BASE_URL = 'https://dashboard.stripe.com/register';
+const SETTINGS_URL = 'https://dashboard.stripe.com/acct_1UkkC5EGiAO8WTgW/test/settings';
+
+type Stage =
+  | 'register'
+  | 'business'
+  | 'email_verified'
+  | 'settings'
+  | 'personal'
+  | 'phone_code'
+  | 'phone_form'
+  | 'phone_done'
+  | 'unknown';
+
+const DOC_HELPERS = `
+  const visible = (el) => {
+    if (!el) return false;
+    const r = el.getBoundingClientRect?.();
+    const style = window.getComputedStyle?.(el);
+    return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity || 1) > 0.05));
+  };
+  const q = (sel) => Array.from(document.querySelectorAll(sel)).filter(visible);
+  const textOf = (el) => ((el?.innerText || el?.textContent || el?.value || '') + '').replace(/\\s+/g, ' ').trim();
+  const low = (el) => textOf(el).toLowerCase();
+  const labelText = (el) => {
+    if (!el) return '';
+    const aria = (el.getAttribute('aria-label') || '').trim();
+    if (aria) return aria;
+    const id = el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+    if (id) return textOf(id);
+    const wrap = el.closest('label');
+    if (wrap) return textOf(wrap);
+    const field = el.closest('fieldset');
+    const legend = field?.querySelector('legend');
+    return textOf(legend);
+  };
+  const setNativeValue = (el, value) => {
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set || Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')?.set;
+    if (setter) setter.call(el, value); else el.value = value;
+  };
+  const setVal = (el, value) => {
+    if (!el) return false;
+    el.focus?.();
+    el.click?.();
+    setNativeValue(el, '');
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    setNativeValue(el, String(value));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'a' }));
+    el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
+    el.blur?.();
+    return true;
+  };
+  const clickEl = (el) => {
+    if (!el) return false;
+    el.scrollIntoView?.({ block: 'center' });
+    for (const type of ['pointerdown','mousedown','pointerup','mouseup','click']) {
+      const Ctor = type.startsWith('pointer') && typeof PointerEvent !== 'undefined' ? PointerEvent : MouseEvent;
+      try { el.dispatchEvent(new Ctor(type, { bubbles: true, cancelable: true, view: window })); } catch {}
+    }
+    try { el.click?.(); } catch {}
+    return true;
+  };
+  const enabled = (el) => !!el && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+  const buttons = () => q('button, [role="button"], a[role="button"], input[type="submit"]');
+  const byText = (re) => buttons().find((el) => re.test(textOf(el)) || re.test(el.getAttribute('aria-label')||'') || re.test(el.getAttribute('data-testid')||''));
+  const byTestId = (id) => q('[data-testid="' + CSS.escape(id) + '"]')[0] || null;
+`;
+
+const DETECT_STAGE = `() => {
+  ${DOC_HELPERS}
+  const url = location.href.toLowerCase();
+  const body = (document.body?.innerText || '').toLowerCase();
+  const hasCodeInput = !!document.querySelector('[data-testid="code-puncher-input"]') && visible(document.querySelector('[data-testid="code-puncher-input"]'));
+  const hasPhoneField = !!q('input[type="tel"][aria-label*="phone" i], input[autocomplete="tel-national"], input[placeholder*="123"]').find((el) => {
+    const t = (labelText(el) + ' ' + (el.getAttribute('aria-label')||'')).toLowerCase();
+    return /phone|mobile/.test(t) || el.getAttribute('autocomplete') === 'tel-national';
+  });
+  const hasSubmitPhone = !!buttons().find((el) => /submit|send code|continue|save/.test(low(el)) && /submit|send code|continue|save/.test(low(el)) && (el.closest('[role="dialog"], form, [class*="Dialog"]') || hasPhoneField));
+  const phoneModal = !!q('[role="dialog"], [class*="Dialog"]').find((el) => /contact phone|mobile number|phone number/.test(low(el)));
+  if (hasCodeInput || /enter the 6-digit verification code/.test(body)) return 'phone_code';
+  if (phoneModal && hasPhoneField) return 'phone_form';
+  if (url.includes('/settings/user') || /personal details/.test(body) && /contact phone|authentication methods/.test(body)) return 'personal';
+  if (url.includes('/settings') && /personal details|communication preferences/.test(body)) return 'settings';
+  if (/email verified/.test(body) || byTestId('email-verified-dialog-close-button') || /activate products/.test(body) && /go to dashboard/.test(body)) return 'email_verified';
+  const business = byTestId('business_name_input') || q('input').find((el) => /business name|company name/.test((labelText(el) + ' ' + (el.getAttribute('placeholder')||'')).toLowerCase()));
+  if (business && (url.includes('onboarding') || /business/.test(body))) return 'business';
+  const email = byTestId('register-email-input') || q('input').find((el) => /email/.test((labelText(el)+' '+(el.name||'')+' '+(el.type||'')).toLowerCase()));
+  const pwd = byTestId('register-password-input') || q('input[type="password"]')[0];
+  const name = byTestId('register-name-input') || q('input').find((el) => /full name|name/.test((labelText(el)+' '+(el.name||'')).toLowerCase()) && !/business|company/.test((labelText(el)).toLowerCase()));
+  if (email && pwd && name && /create account|sign up/.test(body)) return 'register';
+  if (url.includes('/register')) return 'register';
+  return 'unknown';
+}`;
+
+async function readStage(view: ServiceView): Promise<Stage> {
+  try {
+    const s = await view.evaluate<string>(DETECT_STAGE);
+    if (['register','business','email_verified','settings','personal','phone_code','phone_form','phone_done'].includes(s)) return s as Stage;
+  } catch {}
+  return 'unknown';
+}
+
+async function waitForStripeReady(
+  view: ServiceView,
+  stage: Stage | 'any',
+  stop: () => boolean,
+  timeoutMs = 90_000,
+  proxyEnabled = false,
+) {
+  await waitForPage(view, stop, {
+    label: stage === 'any' ? 'Stripe page' : `Stripe ${stage} page`,
+    timeoutMs,
+    settleMs: proxyEnabled ? 1500 : 500,
+    readyFn: `(wanted) => {
+      const detect = () => { ${DETECT_STAGE} };
+      const current = detect();
+      if (wanted === 'any') {
+        if (current !== 'unknown') return true;
+        ${DOC_HELPERS}
+        return q('input,button,[role="button"]').length > 0;
+      }
+      return current === wanted;
+    }`,
+    arg: stage,
+  });
+}
+
+const FILL_REGISTER = `(arg) => {
+  ${DOC_HELPERS}
+  const email = byTestId('register-email-input') || q('input').find((el) => /email/.test((labelText(el)+' '+(el.getAttribute('name')||'')+' '+el.type).toLowerCase()));
+  const name = byTestId('register-name-input') || q('input').find((el) => /full name/.test((labelText(el)+' '+(el.getAttribute('name')||'')).toLowerCase()) && !/business|company/.test(labelText(el).toLowerCase()));
+  const pass = byTestId('register-password-input') || q('input[type="password"]')[0];
+  const okEmail = setVal(email, arg.email);
+  const okName = setVal(name, arg.fullName);
+  const okPass = setVal(pass, arg.password);
+  return { ok: okEmail && okName && okPass, okEmail, okName, okPass };
+}`;
+
+const SUBMIT_REGISTER = `() => {
+  ${DOC_HELPERS}
+  const btn = byTestId('register-submit-button') || buttons().find((el) => /create account|sign up|continue/i.test(textOf(el)) && /submit|create/i.test((el.type||'') + ' ' + (el.getAttribute('data-testid')||'') + ' ' + textOf(el)));
+  if (!btn) return { ok: false, reason: 'submit-not-found' };
+  if (!enabled(btn)) return { ok: false, reason: 'submit-disabled' };
+  clickEl(btn);
+  return { ok: true, text: textOf(btn).slice(0, 60) };
+}`;
+
+const FILL_BUSINESS = `(arg) => {
+  ${DOC_HELPERS}
+  const input = byTestId('business_name_input') || q('input').find((el) => /business name|company name/.test((labelText(el)+' '+(el.getAttribute('placeholder')||'')+' '+(el.getAttribute('name')||'')).toLowerCase()));
+  const ok = setVal(input, arg.businessName);
+  return { ok };
+}`;
+
+const SUBMIT_BUSINESS = `() => {
+  ${DOC_HELPERS}
+  const btn = buttons().find((el) => /^continue$/i.test(textOf(el)) || /continue/i.test(el.getAttribute('data-db-analytics-name')||''));
+  if (!btn) return { ok: false, reason: 'continue-not-found' };
+  if (!enabled(btn)) return { ok: false, reason: 'continue-disabled' };
+  clickEl(btn);
+  return { ok: true, text: textOf(btn).slice(0, 60) };
+}`;
+
+const CLICK_EMAIL_VERIFIED_DONE = `() => {
+  ${DOC_HELPERS}
+  const btn = byTestId('email-verified-dialog-close-button')
+    || buttons().find((el) => /go to dashboard|continue|done|close/i.test(textOf(el)) && /email-verified|dashboard|close/i.test((el.getAttribute('data-testid')||'') + ' ' + (el.getAttribute('data-db-analytics-name')||'') + ' ' + textOf(el)));
+  if (btn && enabled(btn)) { clickEl(btn); return { ok: true, text: textOf(btn).slice(0, 60) }; }
+  const fallback = buttons().find((el) => /go to dashboard/i.test(textOf(el)));
+  if (fallback) { clickEl(fallback); return { ok: true, text: textOf(fallback).slice(0, 60) }; }
+  return { ok: false, reason: 'done-not-found' };
+}`;
+
+const CLICK_PERSONAL_DETAILS = `() => {
+  ${DOC_HELPERS}
+  const link = q('a,button,[role="button"]').find((el) => /personal details/i.test(textOf(el)) || /\/settings\/user\b/i.test(el.getAttribute('href')||''));
+  if (!link) return { ok: false, reason: 'personal-details-not-found' };
+  clickEl(link);
+  return { ok: true, text: textOf(link).slice(0, 60) };
+}`;
+
+const CLICK_ADD_CONTACT_PHONE = `() => {
+  ${DOC_HELPERS}
+  const btn = buttons().find((el) => /add contact phone number/i.test(textOf(el)) || /add contact/i.test(textOf(el)) && /phone/i.test(textOf(el)));
+  if (!btn) return { ok: false, reason: 'add-contact-phone-not-found' };
+  clickEl(btn);
+  return { ok: true, text: textOf(btn).slice(0, 60) };
+}`;
+
+const FILL_PHONE_CODE = `(code) => {
+  ${DOC_HELPERS}
+  const input = byTestId('code-puncher-input') || q('input[autocomplete="one-time-code"], input[aria-label*="code" i]')[0];
+  if (!input) return { ok: false, reason: 'code-input-not-found' };
+  const digits = String(code).replace(/\D/g, '').slice(0, 6);
+  if (digits.length < 6) return { ok: false, reason: 'invalid-code' };
+  input.focus?.();
+  input.click?.();
+  setNativeValue(input, digits);
+  input.dispatchEvent(new InputEvent('input', { bubbles: true, data: digits, inputType: 'insertText' }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  return { ok: true, digits };
+}`;
+
+const FILL_PHONE_NUMBER = `(arg) => {
+  ${DOC_HELPERS}
+  const inputs = q('input');
+  const phone = inputs.find((el) => {
+    const meta = (labelText(el) + ' ' + (el.getAttribute('aria-label')||'') + ' ' + (el.getAttribute('placeholder')||'') + ' ' + (el.getAttribute('autocomplete')||'') + ' ' + (el.getAttribute('name')||'')).toLowerCase();
+    return (el.type === 'tel' || /tel|phone/.test(el.getAttribute('inputmode')||'') || el.getAttribute('autocomplete') === 'tel-national') && /phone|mobile|number/.test(meta) && !/code|otp|verification/.test(meta);
+  }) || inputs.find((el) => el.type === 'tel' && (el.getAttribute('autocomplete')||'').includes('tel')) || inputs.find((el) => el.type === 'tel');
+  if (!phone) return { ok: false, reason: 'phone-input-not-found' };
+  const ok = setVal(phone, arg.fullNumber);
+  return { ok, value: phone.value || '' };
+}`;
+
+const SUBMIT_PHONE_FORM = `() => {
+  ${DOC_HELPERS}
+  const dialog = q('[role="dialog"], [class*="Dialog"]')[0] || document;
+  const btns = Array.from(dialog.querySelectorAll('button, [role="button"], input[type="submit"]')).filter(visible);
+  const btn = btns.find((el) => /submit|send code|continue|save|verify/i.test(textOf(el))) || btns.find((el) => /submit/i.test(el.getAttribute('data-db-analytics-name')||''));
+  if (!btn) return { ok: false, reason: 'submit-not-found' };
+  if (!enabled(btn)) return { ok: false, reason: 'submit-disabled', text: textOf(btn).slice(0, 40) };
+  clickEl(btn);
+  return { ok: true, text: textOf(btn).slice(0, 60) };
+}`;
+
+const CLICK_BACK_FROM_CODE = `() => {
+  ${DOC_HELPERS}
+  const btn = byTestId('enter_phone_code_back_button')
+    || q('[data-db-analytics-name="enter_phone_code_back_button"]')[0]
+    || buttons().find((el) => /^back$/i.test(textOf(el)) || /back/i.test(el.getAttribute('data-db-analytics-name')||''));
+  if (!btn) return { ok: false, reason: 'back-not-found' };
+  clickEl(btn);
+  return { ok: true };
+}`;
+
+const HAS_CONTACT_PHONE_VALUE = `() => {
+  ${DOC_HELPERS}
+  const body = (document.body?.innerText || '');
+  const hasAdd = /add contact phone number/i.test(body);
+  const hasPhone = /\+\d[\d\s().-]{6,}/.test(body);
+  return { hasAdd, hasPhone };
+}`;
+
+async function waitForAnyStage(view: ServiceView, stages: Stage[], stop: () => boolean, timeoutMs = 60_000): Promise<Stage> {
+  const wanted = new Set(stages);
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (stop()) throw new Error('Stopped');
+    const stage = await readStage(view);
+    if (wanted.has(stage)) return stage;
+    await sleep(500);
+  }
+  return readStage(view);
+}
+
+async function waitForStageChange(view: ServiceView, from: Stage | Stage[], stop: () => boolean, timeoutMs = 30_000) {
+  const fromSet = new Set(Array.isArray(from) ? from : [from]);
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (stop()) throw new Error('Stopped');
+    const stage = await readStage(view);
+    if (!fromSet.has(stage) && stage !== 'unknown') return stage;
+    await sleep(500);
+  }
+  return readStage(view);
+}
+
+export const stripeService: AutomationService = {
+  key: 'stripe',
+  name: 'Stripe',
+  startUrl: BASE_URL,
+  usesTempMail: true,
+  resetBrowserPerRound: true,
+
+  async run(ctx) {
+    const { view, stop, log, tempMail, waitMs, stepPause } = ctx;
+    const proxyEnabled = ctx.proxyEnabled;
+    const registration = ctx.registration ?? { firstName: ctx.firstName, lastName: ctx.lastName, password: ctx.password };
+
+    const maybePause = async (stepKey: string) => {
+      if (!stop()) await stepPause(waitMs(stepKey));
+    };
+
+    if (stop()) throw new Error('Stopped');
+    if (ctx.waitForStart) await ctx.waitForStart('register');
+
+    await log('stripe: waiting for register form');
+    await waitForStripeReady(view, 'register', stop, 120_000, proxyEnabled);
+
+    if (stop()) throw new Error('Stopped');
+    await maybePause('register_settle');
+    await log('stripe: filling register form');
+    const filled = await view.evaluate<{ ok: boolean; okEmail: boolean; okName: boolean; okPass: boolean }>(FILL_REGISTER, {
+      email: tempMail?.address ?? '',
+      fullName: `${registration.firstName} ${registration.lastName}`,
+      password: registration.password,
+    });
+    if (!filled.ok) throw new Error(`Stripe: register form not filled (email=${filled.okEmail} name=${filled.okName} pass=${filled.okPass})`);
+
+    await maybePause('before_register_submit');
+    const submitted = await view.evaluate<{ ok: boolean; reason?: string; text?: string }>(SUBMIT_REGISTER);
+    if (!submitted.ok) throw new Error(`Stripe: create account not submitted (${submitted.reason || 'unknown'})`);
+    await log('stripe: create account submitted', { button: submitted.text || '' });
+
+    // Wait for Stripe verification email and open the verify link.
+    if (!tempMail) throw new Error('Stripe: temp mail is required');
+    await maybePause('before_verify_email_wait');
+    await log('stripe: waiting for verify email link');
+    const verify = await tempMail.waitForStripeVerifyLink(180_000);
+    if (stop()) throw new Error('Stopped');
+    await log('stripe: verify email found, opening link', { preview: (verify.message?.preview || '').slice(0, 120) });
+    await maybePause('before_open_verify_link');
+    await view.goto(verify.url);
+    await waitForStripeReady(view, 'email_verified', stop, 120_000, proxyEnabled);
+    await maybePause('after_verify_link_load');
+
+    // Click Done/Go to Dashboard on verified screen (if present), then proceed.
+    const done = await view.evaluate<{ ok: boolean; text?: string; reason?: string }>(CLICK_EMAIL_VERIFIED_DONE);
+    if (done.ok) {
+      await log('stripe: email verified confirmation clicked', { button: done.text || '' });
+      await maybePause('after_email_verified_click');
+      await waitForStageChange(view, 'email_verified', stop, 60_000).catch(() => undefined);
+    } else {
+      await log('stripe: email verified confirmation not shown, continuing');
+    }
+
+    // Business name form (form-2).
+    const stageAfterVerify = await waitForAnyStage(view, ['business', 'settings', 'personal'], stop, 90_000);
+    if (stageAfterVerify === 'business') {
+      await maybePause('business_settle');
+      await log('stripe: filling business name');
+      const biz = await view.evaluate<{ ok: boolean }>(FILL_BUSINESS, { businessName: `${registration.firstName} ${registration.lastName} Services` });
+      if (!biz.ok) throw new Error('Stripe: business name input not found');
+      await maybePause('before_business_continue');
+      const cont = await view.evaluate<{ ok: boolean; reason?: string }>(SUBMIT_BUSINESS);
+      if (!cont.ok) throw new Error(`Stripe: business continue not submitted (${cont.reason || 'unknown'})`);
+      await log('stripe: business name submitted');
+      await waitForStageChange(view, 'business', stop, 60_000).catch(() => undefined);
+    } else {
+      await log('stripe: business form not shown, continuing', { stage: stageAfterVerify });
+    }
+
+    // Skip forms 3/4/5 and go directly to settings.
+    if (stop()) throw new Error('Stopped');
+    await maybePause('before_open_settings');
+    await log('stripe: opening settings page');
+    await view.goto(SETTINGS_URL);
+    await waitForStripeReady(view, 'settings', stop, 120_000, proxyEnabled);
+    await maybePause('settings_settle');
+
+    // Form-6: click Personal details.
+    await log('stripe: opening personal details');
+    const pd = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_PERSONAL_DETAILS);
+    if (!pd.ok) {
+      // maybe already on personal details
+      const s = await readStage(view);
+      if (s !== 'personal') throw new Error(`Stripe: personal details link not found (${pd.reason || 'unknown'})`);
+    } else {
+      await waitForAnyStage(view, ['personal'], stop, 60_000);
+    }
+    await maybePause('personal_settle');
+
+    // Form-7: click add contact phone number.
+    await log('stripe: opening add contact phone number');
+    const add = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_ADD_CONTACT_PHONE);
+    if (!add.ok) throw new Error(`Stripe: add contact phone number not found (${add.reason || 'unknown'})`);
+    await waitForAnyStage(view, ['phone_code', 'phone_form'], stop, 60_000);
+    await maybePause('after_add_contact_click');
+
+    // Form-8: enter Stripe 6-digit code (098-466 style) from temp mail; auto-submits.
+    let stage = await readStage(view);
+    if (stage !== 'phone_form') {
+      await log('stripe: waiting for phone verification code email');
+      const codeMsg = await tempMail.waitForStripeCode(180_000);
+      if (stop()) throw new Error('Stopped');
+      const code = (codeMsg.code || '').replace(/\D/g, '').slice(0, 6);
+      if (code.length !== 6) throw new Error(`Stripe: invalid verification code (${codeMsg.code || 'empty'})`);
+      await maybePause('before_phone_code_fill');
+      const filledCode = await view.evaluate<{ ok: boolean; reason?: string }>(FILL_PHONE_CODE, code);
+      if (!filledCode.ok) throw new Error(`Stripe: phone code input not found (${filledCode.reason || 'unknown'})`);
+      await log('stripe: phone verification code entered', { code });
+      await waitForAnyStage(view, ['phone_form'], stop, 60_000);
+      await maybePause('after_phone_code_submit');
+    } else {
+      await log('stripe: phone form opened without code step');
+    }
+
+    // Form-9/10 loop: submit number, wait 3s, back, repeat with next number.
+    const maxRounds = 3;
+    for (let i = 0; i < maxRounds; i++) {
+      if (stop()) throw new Error('Stopped');
+      stage = await readStage(view);
+      if (stage !== 'phone_form') {
+        // try to get back to phone form
+        if (stage === 'phone_code') {
+          await view.evaluate(CLICK_BACK_FROM_CODE).catch(() => null);
+          await waitForAnyStage(view, ['phone_form', 'personal'], stop, 30_000).catch(() => undefined);
+          stage = await readStage(view);
+        }
+        if (stage === 'personal') {
+          const addAgain = await view.evaluate<{ ok: boolean }>(CLICK_ADD_CONTACT_PHONE);
+          if (addAgain.ok) await waitForAnyStage(view, ['phone_form', 'phone_code'], stop, 30_000).catch(() => undefined);
+          stage = await readStage(view);
+          if (stage === 'phone_code') {
+            const codeMsg = await tempMail.waitForStripeCode(180_000);
+            const code = (codeMsg.code || '').replace(/\D/g, '').slice(0, 6);
+            if (code.length === 6) await view.evaluate(FILL_PHONE_CODE, code);
+            await waitForAnyStage(view, ['phone_form'], stop, 60_000).catch(() => undefined);
+            stage = await readStage(view);
+          }
+        }
+      }
+
+      if ((await readStage(view)) !== 'phone_form') {
+        await log(`stripe: phone form not available for round ${i + 1}, stopping loop`, { stage: await readStage(view) });
+        break;
+      }
+
+      const number = i === 0 ? ctx.number : await ctx.getNextNumber();
+      if (stop()) throw new Error('Stopped');
+      const full = number.full.startsWith('+') ? number.full : `+${number.full.replace(/\D/g, '')}`;
+      await log(`stripe: submitting phone number (${i + 1}/${maxRounds})`, { full, country: number.country, countryCode: number.countryCode });
+      await maybePause('before_phone_fill');
+      const filledPhone = await view.evaluate<{ ok: boolean; reason?: string }>(FILL_PHONE_NUMBER, { fullNumber: full });
+      if (!filledPhone.ok) throw new Error(`Stripe: phone input not found (${filledPhone.reason || 'unknown'})`);
+      await maybePause('before_phone_submit');
+      const sub = await view.evaluate<{ ok: boolean; reason?: string; text?: string }>(SUBMIT_PHONE_FORM);
+      if (!sub.ok) {
+        await log(`stripe: phone submit failed (${sub.reason || 'unknown'})`, { text: sub.text || '' });
+        // try once more after a short pause
+        await sleep(1000);
+        const sub2 = await view.evaluate<{ ok: boolean; reason?: string; text?: string }>(SUBMIT_PHONE_FORM);
+        if (!sub2.ok) throw new Error(`Stripe: phone submit failed (${sub2.reason || sub.reason || 'unknown'})`);
+      }
+      await log('stripe: phone submitted');
+      await waitForAnyStage(view, ['phone_code', 'personal', 'settings'], stop, 60_000).catch(() => undefined);
+      await maybePause('after_phone_submit');
+
+      // wait 3s then go back and try another number (as requested)
+      await sleep(Math.max(0, waitMs('after_phone_submit_wait')));
+      if (stop()) throw new Error('Stopped');
+      const afterStage = await readStage(view);
+      if (afterStage === 'phone_code' || /settings\/user|personal/i.test(view.url()) || afterStage === 'personal') {
+        // click back if on code screen, else reopen add phone flow
+        if (afterStage === 'phone_code') {
+          const back = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_BACK_FROM_CODE);
+          await log(back.ok ? 'stripe: went back from phone code screen' : `stripe: back not clicked (${back.reason || 'unknown'})`);
+          await waitForAnyStage(view, ['phone_form', 'personal'], stop, 30_000).catch(() => undefined);
+        } else {
+          // form likely closed after submit; reopen for next round
+          const addAgain = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_ADD_CONTACT_PHONE);
+          if (addAgain.ok) {
+            await waitForAnyStage(view, ['phone_form', 'phone_code'], stop, 30_000).catch(() => undefined);
+            const st2 = await readStage(view);
+            if (st2 === 'phone_code') {
+              const codeMsg = await tempMail.waitForStripeCode(180_000);
+              const code = (codeMsg.code || '').replace(/\D/g, '').slice(0, 6);
+              if (code.length === 6) await view.evaluate(FILL_PHONE_CODE, code);
+              await waitForAnyStage(view, ['phone_form'], stop, 60_000).catch(() => undefined);
+            }
+          }
+        }
+      }
+
+      // On last loop we already did the back/reopen attempt; service will reset via engine.
+      if (i < maxRounds - 1) {
+        await maybePause('before_next_phone_round');
+      }
+    }
+
+    await log('stripe: flow complete');
+    return 'Stripe flow completed';
+  },
+};
+
+function fullPhone(value: string) {
+  const trimmed = (value || '').trim();
+  if (!trimmed) return '';
+  return trimmed.startsWith('+') ? trimmed : `+${trimmed.replace(/\D/g, '')}`;
+}

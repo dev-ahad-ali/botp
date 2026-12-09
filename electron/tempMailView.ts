@@ -328,6 +328,52 @@ const FIND_AGODA_MESSAGE = `() => {
   return null;
 }`;
 
+const FIND_STRIPE_MESSAGE = `() => {
+  const seen = new Set();
+  for (const el of document.querySelectorAll('[data-qa="message"], a.viewLink[data-mail-id], .email-list li, .message-list li, .mail-list .mail-item, [data-testid="email-item"]')) {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) continue;
+    const text = ((el.innerText || el.textContent || '') + '').trim().replace(/\\s+/g, ' ');
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    const haystack = text.toLowerCase();
+    if (!/stripe/.test(haystack)) continue;
+    const link = el.matches('a[href]') ? el : el.querySelector('a.viewLink[data-mail-id], a[href*="/view/"], a[href*="/message/"]');
+    return { href: link?.href || '', id: link?.getAttribute?.('data-mail-id') || '', preview: text.slice(0, 300), haystack: text };
+  }
+  return null;
+}`;
+
+const READ_STRIPE_CODE = `(arg) => {
+  const sources = [
+    arg?.preview || '',
+    arg?.haystack || '',
+    document.querySelector('.user-data-subject h4, .user-data-subject, [class*="subject"]')?.textContent || '',
+    document.body.innerText || '',
+  ].map((v) => (v || '').replace(/\u00a0/g, ' '));
+  for (const text of sources) {
+    const m = text.match(/\b(\d{3}-\d{3})\b/);
+    if (m) return m[1];
+  }
+  for (const text of sources) {
+    const m = text.match(/verification code[^0-9]{0,40}(\d{6})\b/i) || text.match(/\b(\d{6})\b/);
+    if (m) return m[1];
+  }
+  return '';
+}`;
+
+const READ_STRIPE_VERIFY_LINK = `() => {
+  const anchors = Array.from(document.querySelectorAll('a[href]'));
+  for (const a of anchors) {
+    const href = (a.getAttribute('href') || '').trim();
+    if (/dashboard\.stripe\.com\/confirm_email/i.test(href) || (/stripe\.com/i.test(href) && /confirm/i.test(href))) return href;
+  }
+  const text = (document.body.innerText || '') + '\n' + (document.body.innerHTML || '');
+  const m = text.match(/https?:\/\/[^\s"'<>]*dashboard\.stripe\.com\/confirm_email[^\s"'<>]*/i)
+    || text.match(/https?:\/\/[^\s"'<>]*stripe\.com\/[^\s"'<>]*confirm[^\s"'<>]*/i);
+  return m ? m[0].replace(/[)>.,;]+$/, '') : '';
+}`;
+
 const READ_AGODA_CODE = `(arg) => {
   const sources = [
     arg?.preview || '',
@@ -347,6 +393,22 @@ export function findOtp(text: string) {
     ?? text.match(/\b([A-Z0-9]{6})\b/)?.[1]
     ?? text.match(/\b(\d{4,8})\b/)?.[1]
     ?? null;
+}
+
+export function findStripeCode(text: string) {
+  const normalized = (text || '').replace(/\u00a0/g, ' ');
+  return normalized.match(/\b(\d{3}-\d{3})\b/)?.[1]
+    ?? normalized.match(/verification code[^0-9]{0,40}(\d{6})\b/i)?.[1]
+    ?? normalized.match(/\b(\d{6})\b/)?.[1]
+    ?? null;
+}
+
+export function findStripeVerifyLink(text: string) {
+  const normalized = (text || '').replace(/\u00a0/g, ' ');
+  const m = normalized.match(/https?:\/\/[^\s"'<>]*dashboard\.stripe\.com\/confirm_email[^\s"'<>]*/i)
+    ?? normalized.match(/https?:\/\/[^\s"'<>]*stripe\.com\/[^\s"'<>]*confirm[^\s"'<>]*/i);
+  if (!m) return null;
+  return m[0].replace(/[)>.,;]+$/, '');
 }
 
 export function getUrl() {
@@ -673,6 +735,85 @@ export async function waitForAgodaCode(timeoutMs = 180_000) {
     await sleep(1500);
   }
   throw new Error('Temp mail: Agoda OTP timeout');
+}
+
+/** Polls for a Stripe verification-code email (e.g. 098-466) and returns the code. */
+export async function waitForStripeCode(timeoutMs = 180_000) {
+  if (stopRequested) throw new Error('Stopped');
+  const signal = stopSignal;
+  const inbox = homeUrl || inboxUrl || siteUrl;
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    if (stopRequested) throw new Error('Stopped');
+    const found = await Promise.race([
+      run<{ href: string; id: string; preview: string; haystack: string } | null>(FIND_STRIPE_MESSAGE).catch(() => null),
+      signal.promise.then(() => STOP),
+    ]);
+    if (found && 'stopped' in found) throw new Error('Stopped');
+
+    if (found) {
+      // Prefer verification-code mails over verify-email mails.
+      const looksLikeVerifyLinkMail = /verify your email|confirm_email/i.test(found.haystack || '') && !/verification code|\d{3}-\d{3}/i.test(found.haystack || '');
+      let code = looksLikeVerifyLinkMail ? '' : await run<string>(READ_STRIPE_CODE, { preview: found.preview, haystack: found.haystack }).catch(() => '');
+      if (!code && found.href) {
+        await openSite(found.href);
+        await sleep(700);
+        code = await run<string>(READ_STRIPE_CODE, { preview: found.preview, haystack: found.haystack }).catch(() => '');
+        await openSite(inbox).catch(() => {});
+        await sleep(400);
+      }
+      if (code) {
+        return { code, message: { subject: 'Stripe verification code', preview: found.preview, body: found.haystack || '' } };
+      }
+      if (siteUrl !== inbox) {
+        await openSite(inbox).catch(() => {});
+        await sleep(300);
+      }
+    }
+    await sleep(1500);
+  }
+  throw new Error('Temp mail: Stripe verification code timeout');
+}
+
+/** Polls for a Stripe "Verify your email" mail and returns the confirm link. */
+export async function waitForStripeVerifyLink(timeoutMs = 180_000) {
+  if (stopRequested) throw new Error('Stopped');
+  const signal = stopSignal;
+  const inbox = homeUrl || inboxUrl || siteUrl;
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    if (stopRequested) throw new Error('Stopped');
+    const found = await Promise.race([
+      run<{ href: string; id: string; preview: string; haystack: string } | null>(FIND_STRIPE_MESSAGE).catch(() => null),
+      signal.promise.then(() => STOP),
+    ]);
+    if (found && 'stopped' in found) throw new Error('Stopped');
+
+    if (found) {
+      const isVerifyMail = /verify your email|confirm/i.test(found.haystack || found.preview || '');
+      if (isVerifyMail || found.href) {
+        if (found.href) {
+          await openSite(found.href);
+          await sleep(700);
+          const url = await run<string>(READ_STRIPE_VERIFY_LINK).catch(() => '');
+          await openSite(inbox).catch(() => {});
+          await sleep(400);
+          if (url) return { url, message: { subject: 'Verify your email', preview: found.preview, body: '' } };
+        }
+        // Fallback: look for link in already-open body/list context.
+        const inlineUrl = (found.haystack || '').match(/https?:\/\/[^\s"'<>]*dashboard\.stripe\.com\/confirm_email[^\s"'<>]*/i)?.[0] || '';
+        if (inlineUrl) return { url: inlineUrl.replace(/[)>.,;]+$/, ''), message: { subject: 'Verify your email', preview: found.preview, body: found.haystack || '' } };
+      }
+      if (siteUrl !== inbox) {
+        await openSite(inbox).catch(() => {});
+        await sleep(300);
+      }
+    }
+    await sleep(1500);
+  }
+  throw new Error('Temp mail: Stripe verify-email link timeout');
 }
 
 export async function waitForCode(timeoutMs = 180_000) {

@@ -22,6 +22,8 @@ export const freshAddress = (previous?: string, timeoutMs?: number) => tempSite.
 export const waitForCode = (timeoutMs?: number) => tempSite.waitForCode(timeoutMs ?? 180_000);
 export const waitForTwilioCode = (timeoutMs?: number) => tempSite.waitForTwilioCode(timeoutMs ?? 180_000);
 export const waitForAgodaCode = (timeoutMs?: number) => tempSite.waitForAgodaCode(timeoutMs ?? 180_000);
+export const waitForStripeCode = (timeoutMs?: number) => tempSite.waitForStripeCode(timeoutMs ?? 180_000);
+export const waitForStripeVerifyLink = (timeoutMs?: number) => tempSite.waitForStripeVerifyLink(timeoutMs ?? 180_000);
 export const resetStop = () => tempSite.resetStop();
 export const stopWaits = () => tempSite.stopWaits();
 export const closeTempMail = () => tempSite.detach();
