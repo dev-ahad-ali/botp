@@ -369,26 +369,45 @@ const READ_STRIPE_CODE = `(arg) => {
 }`;
 
 const READ_STRIPE_VERIFY_LINK = `() => {
-  const norm = (v) => (v || '').replace(/&amp;/g, '&').trim();
-  const isConfirm = (href) => /dashboard\.stripe\.com\/confirm_email/i.test(href) || (/stripe\.com/i.test(href) && /confirm/i.test(href));
+  const norm = (v) => (v || '').replace(/&amp;/g, '&').replace(/&#38;/g, '&').replace(/&quot;/g, '"').trim();
+  const isConfirm = (href) => /dashboard\.stripe\.com\/confirm_email/i.test(href) || (/stripe\.com\/confirm_email/i.test(href)) || (/stripe\.com/i.test(href) && /confirm/i.test(href) && /email/i.test(href));
   const anchors = Array.from(document.querySelectorAll('a[href]'));
   for (const a of anchors) {
     const href = norm(a.getAttribute('href') || a.href || '');
     if (isConfirm(href)) return href;
   }
-  // Some temp-mail renderers expose links in text/attrs differently.
   for (const a of anchors) {
-    const txt = ((a.textContent || '') + '').toLowerCase();
+    const txt = ((a.textContent || '') + '').replace(/\s+/g, ' ').trim().toLowerCase();
     const href = norm(a.getAttribute('href') || a.href || '');
-    if (href && /verify/i.test(txt) && /stripe\.com/.test(href)) return href;
+    if (href && /^https?:/i.test(href) && (/verify/.test(txt) || /confirm/.test(txt)) && /stripe\.com/.test(href)) return href;
   }
-  const html = document.body?.innerHTML || '';
-  const text = (document.body?.innerText || '') + '\n' + html;
-  const m = text.match(/https?:\/\/[^\s"'<>]*dashboard\.stripe\.com\/confirm_email[^\s"'<>]*/i)
-    || text.match(/https?:\/\/[^\s"'<>]*stripe\.com\/[^\s"'<>]*confirm[^\s"'<>]*/i)
-    || html.match(/href=["']([^"']*confirm_email[^"']*)["']/i);
-  const found = m ? (m[1] || m[0]) : '';
-  return norm(found).replace(/[)>.,;"']+$/, '');
+  const scopes = [
+    document.querySelector('.inbox-data-content-intro'),
+    document.querySelector('[data-qa="message-body"]'),
+    document.querySelector('.message__body'),
+    document.querySelector('.email-content'),
+    document.querySelector('.mail-content'),
+    document.body,
+  ].filter(Boolean);
+  for (const scope of scopes) {
+    const html = scope.innerHTML || '';
+    const text = (scope.innerText || scope.textContent || '') + '\n' + html;
+    const patterns = [
+      /https?:\/\/[^\s"'<>]*dashboard\.stripe\.com\/confirm_email[^\s"'<>]*/i,
+      /https?:\/\/[^\s"'<>]*stripe\.com\/[^\s"'<>]*confirm_email[^\s"'<>]*/i,
+      /https?:\/\/dashboard\.stripe\.com\/[^\s"'<>]*[?&]t=[^\s"'<>]*/i,
+      /href=["']([^"']*dashboard\.stripe\.com\/confirm_email[^"']*)["']/i,
+      /href=["']([^"']*stripe\.com[^"']*confirm_email[^"']*)["']/i,
+    ];
+    for (const p of patterns) {
+      const m = text.match(p) || html.match(p);
+      if (m) {
+        const found = norm(m[1] || m[0]).replace(/[)>.,;"'\]]+$/, '');
+        if (found.startsWith('http')) return found;
+      }
+    }
+  }
+  return '';
 }`;
 
 const READ_AGODA_CODE = `(arg) => {
@@ -807,34 +826,29 @@ export async function waitForStripeVerifyLink(timeoutMs = 180_000) {
     if (found && 'stopped' in found) throw new Error('Stopped');
 
     if (found) {
-      const inlineUrl = (found.haystack || '').match(/https?:\/\/[^\s"'<>]*dashboard\.stripe\.com\/confirm_email[^\s"'<>]*/i)?.[0]
+      const normalize = (v: string) => (v || '').replace(/&amp;/g, '&').replace(/[)>.,;"\]]+$/, '').trim();
+      const inline = (found.haystack || '').match(/https?:\/\/[^\s"'<>]*dashboard\.stripe\.com\/confirm_email[^\s"'<>]*/i)?.[0]
+        || (found.haystack || '').match(/https?:\/\/[^\s"'<>]*stripe\.com\/[^\s"'<>]*confirm_email[^\s"'<>]*/i)?.[0]
         || (found.preview || '').match(/https?:\/\/[^\s"'<>]*dashboard\.stripe\.com\/confirm_email[^\s"'<>]*/i)?.[0]
         || '';
-      if (inlineUrl) return { url: inlineUrl.replace(/[)>.,;]+$/, ''), message: { subject: 'Verify your email', preview: found.preview, body: found.haystack || '' } };
+      if (inline) return { url: normalize(inline), message: { subject: 'Verify your email', preview: found.preview, body: found.haystack || '' } };
 
       if (found.href) {
         await openSite(found.href);
         await sleep(1200);
-        const url = await run<string>(READ_STRIPE_VERIFY_LINK).catch(() => '');
-        if (url) {
-          await openSite(inbox).catch(() => {});
-          await sleep(400);
-          return { url, message: { subject: 'Verify your email', preview: found.preview, body: '' } };
-        }
-        // Link might be rendered after a short delay in the message body.
-        const start = Date.now();
-        while (Date.now() - start < 10_000) {
-          if (stopRequested) throw new Error('Stopped');
-          const late = await run<string>(READ_STRIPE_VERIFY_LINK).catch(() => '');
-          if (late) {
-            await openSite(inbox).catch(() => {});
-            await sleep(400);
-            return { url: late, message: { subject: 'Verify your email', preview: found.preview, body: '' } };
+        let url = normalize(await run<string>(READ_STRIPE_VERIFY_LINK).catch(() => ''));
+        if (!url) {
+          const start = Date.now();
+          while (Date.now() - start < 12_000) {
+            if (stopRequested) throw new Error('Stopped');
+            url = normalize(await run<string>(READ_STRIPE_VERIFY_LINK).catch(() => ''));
+            if (url) break;
+            await sleep(500);
           }
-          await sleep(500);
         }
         await openSite(inbox).catch(() => {});
         await sleep(400);
+        if (url) return { url, message: { subject: 'Verify your email', preview: found.preview, body: '' } };
       }
 
       if (siteUrl !== inbox) {
