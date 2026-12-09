@@ -109,6 +109,31 @@ async function readStage(view: ServiceView): Promise<Stage> {
   return 'unknown';
 }
 
+const DETECT_STAGE_FN = `(function(){
+  ${DOC_HELPERS}
+  const url = location.href.toLowerCase();
+  const body = (document.body?.innerText || '').toLowerCase();
+  const hasCodeInput = !!document.querySelector('[data-testid="code-puncher-input"]') && visible(document.querySelector('[data-testid="code-puncher-input"]'));
+  const hasPhoneField = !!q('input[type="tel"][aria-label*="phone" i], input[autocomplete="tel-national"], input[placeholder*="123"]').find((el) => {
+    const t = (labelText(el) + ' ' + (el.getAttribute('aria-label')||'')).toLowerCase();
+    return /phone|mobile/.test(t) || el.getAttribute('autocomplete') === 'tel-national';
+  });
+  const phoneModal = !!q('[role="dialog"], [class*="Dialog"]').find((el) => /contact phone|mobile number|phone number/.test(low(el)));
+  if (hasCodeInput || /enter the 6-digit verification code/.test(body)) return 'phone_code';
+  if (phoneModal && hasPhoneField) return 'phone_form';
+  if (url.includes('/settings/user') || (/personal details/.test(body) && /contact phone|authentication methods/.test(body))) return 'personal';
+  if (url.includes('/settings') && /personal details|communication preferences/.test(body)) return 'settings';
+  if (/email verified/.test(body) || byTestId('email-verified-dialog-close-button') || (/activate products/.test(body) && /go to dashboard/.test(body))) return 'email_verified';
+  const business = byTestId('business_name_input') || q('input').find((el) => /business name|company name/.test((labelText(el) + ' ' + (el.getAttribute('placeholder')||'')).toLowerCase()));
+  if (business && (url.includes('onboarding') || /business/.test(body))) return 'business';
+  const email = byTestId('register-email-input') || q('input[type="email"]')[0] || q('input[name="email"]')[0] || q('input').find((el) => /email/.test((labelText(el)+' '+(el.getAttribute('name')||'')+' '+el.type).toLowerCase()));
+  const pwd = byTestId('register-password-input') || q('input[type="password"]')[0];
+  const name = byTestId('register-name-input') || q('input').find((el) => /full name|name/.test((labelText(el)+' '+(el.getAttribute('name')||'')).toLowerCase()) && !/business|company/.test((labelText(el)).toLowerCase()));
+  if (email && pwd && (name || location.pathname.includes('/register'))) return 'register';
+  if (location.pathname.includes('/register') && (email || pwd)) return 'register';
+  return 'unknown';
+})()`;
+
 async function waitForStripeReady(
   view: ServiceView,
   stage: Stage | 'any',
@@ -121,14 +146,23 @@ async function waitForStripeReady(
     timeoutMs,
     settleMs: proxyEnabled ? 1500 : 500,
     readyFn: `(wanted) => {
-      const detect = () => { ${DETECT_STAGE} };
-      const current = detect();
+      ${DOC_HELPERS}
+      const current = ${DETECT_STAGE_FN};
       if (wanted === 'any') {
         if (current !== 'unknown') return true;
-        ${DOC_HELPERS}
-        return q('input,button,[role="button"]').length > 0;
+        return q('input,button,[role="button"],a').length > 0 && !/just a moment|checking your browser/i.test((document.body?.innerText||''));
       }
-      return current === wanted;
+      if (current === wanted) return true;
+      if (wanted === 'register') {
+        const email = document.querySelector('[data-testid="register-email-input"]') || document.querySelector('input[type="email"]') || document.querySelector('input[name="email"]');
+        const pass = document.querySelector('[data-testid="register-password-input"]') || document.querySelector('input[type="password"]');
+        return !!(email && pass && location.pathname.includes('/register'));
+      }
+      if (wanted === 'business') return !!(document.querySelector('[data-testid="business_name_input"]') || q('input').find((el) => /business name|company name/i.test(labelText(el)+' '+(el.getAttribute('placeholder')||''))));
+      if (wanted === 'email_verified') return !!(document.querySelector('[data-testid="email-verified-dialog-close-button"]') || /email verified/i.test(document.body?.innerText||''));
+      if (wanted === 'settings') return location.pathname.includes('/settings') && !location.pathname.includes('/settings/user');
+      if (wanted === 'personal') return location.pathname.includes('/settings/user') || /personal details/i.test(document.body?.innerText||'');
+      return false;
     }`,
     arg: stage,
   });
@@ -281,6 +315,10 @@ export const stripeService: AutomationService = {
   startUrl: BASE_URL,
   usesTempMail: true,
   resetBrowserPerRound: true,
+
+  async waitForStart(view, stop, timeoutMs = 120_000, proxyEnabled = false) {
+    await waitForStripeReady(view, 'register', stop, timeoutMs, proxyEnabled);
+  },
 
   async run(ctx) {
     const { view, stop, log, tempMail, waitMs, stepPause } = ctx;
