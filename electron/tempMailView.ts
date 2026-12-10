@@ -369,42 +369,71 @@ const READ_STRIPE_CODE = `(arg) => {
 }`;
 
 const READ_STRIPE_VERIFY_LINK = `() => {
-  const norm = (v) => (v || '').replace(/&amp;/g, '&').replace(/&#38;/g, '&').replace(/&quot;/g, '"').trim();
-  const isConfirm = (href) => /dashboard\.stripe\.com\/confirm_email/i.test(href) || (/stripe\.com\/confirm_email/i.test(href)) || (/stripe\.com/i.test(href) && /confirm/i.test(href) && /email/i.test(href));
-  const anchors = Array.from(document.querySelectorAll('a[href]'));
-  for (const a of anchors) {
-    const href = norm(a.getAttribute('href') || a.href || '');
-    if (isConfirm(href)) return href;
-  }
-  for (const a of anchors) {
-    const txt = ((a.textContent || '') + '').replace(/\s+/g, ' ').trim().toLowerCase();
-    const href = norm(a.getAttribute('href') || a.href || '');
-    if (href && /^https?:/i.test(href) && (/verify/.test(txt) || /confirm/.test(txt)) && /stripe\.com/.test(href)) return href;
-  }
-  const scopes = [
-    document.querySelector('.inbox-data-content-intro'),
-    document.querySelector('[data-qa="message-body"]'),
-    document.querySelector('.message__body'),
-    document.querySelector('.email-content'),
-    document.querySelector('.mail-content'),
-    document.body,
-  ].filter(Boolean);
-  for (const scope of scopes) {
-    const html = scope.innerHTML || '';
-    const text = (scope.innerText || scope.textContent || '') + '\n' + html;
-    const patterns = [
-      /https?:\/\/[^\s"'<>]*dashboard\.stripe\.com\/confirm_email[^\s"'<>]*/i,
-      /https?:\/\/[^\s"'<>]*stripe\.com\/[^\s"'<>]*confirm_email[^\s"'<>]*/i,
-      /https?:\/\/dashboard\.stripe\.com\/[^\s"'<>]*[?&]t=[^\s"'<>]*/i,
-      /href=["']([^"']*dashboard\.stripe\.com\/confirm_email[^"']*)["']/i,
-      /href=["']([^"']*stripe\.com[^"']*confirm_email[^"']*)["']/i,
-    ];
-    for (const p of patterns) {
-      const m = text.match(p) || html.match(p);
-      if (m) {
-        const found = norm(m[1] || m[0]).replace(/[)>.,;"'\]]+$/, '');
-        if (found.startsWith('http')) return found;
+  const norm = (v) => (v || '').replace(/&amp;/g, '&').replace(/&#38;/g, '&').replace(/&quot;/g, '"').replace(/&#x2F;/g, '/').replace(/&#61;/g, '=').trim();
+  const clean = (v) => norm(v).replace(/[)>.,;\"'\\]]+$/, '').trim();
+  const isConfirm = (href) => /dashboard\\.stripe\\.com\\/confirm_email/i.test(href) || (/stripe\\.com\\/confirm_email/i.test(href)) || (/stripe\\.com/i.test(href) && /confirm/i.test(href) && /email/i.test(href));
+
+  const collectDocs = () => {
+    const docs = [document];
+    for (const frame of Array.from(document.querySelectorAll('iframe'))) {
+      try {
+        const d = frame.contentDocument || frame.contentWindow?.document;
+        if (d) docs.push(d);
+      } catch {}
+    }
+    return docs;
+  };
+
+  for (const doc of collectDocs()) {
+    const anchors = Array.from(doc.querySelectorAll('a[href]'));
+    for (const a of anchors) {
+      const href = clean(a.getAttribute('href') || a.href || '');
+      if (isConfirm(href)) return href;
+    }
+    for (const a of anchors) {
+      const txt = ((a.textContent || '') + '').replace(/\\s+/g, ' ').trim().toLowerCase();
+      const href = clean(a.getAttribute('href') || a.href || '');
+      if (href && /^https?:/i.test(href) && (/verify/.test(txt) || /confirm/.test(txt)) && /stripe\\.com/.test(href)) return href;
+    }
+
+    const scopes = [
+      doc.querySelector('.inbox-data-content-intro'),
+      doc.querySelector('.inbox-data-content'),
+      doc.querySelector('[data-qa="message-body"]'),
+      doc.querySelector('.message__body'),
+      doc.querySelector('.email-content'),
+      doc.querySelector('.mail-content'),
+      doc.querySelector('.inbox-data'),
+      doc.body,
+    ].filter(Boolean);
+
+    for (const scope of scopes) {
+      const html = scope.innerHTML || '';
+      const text = ((scope.innerText || scope.textContent || '') + '');
+      const blob = text + '\\n' + html;
+      const patterns = [
+        /https?:\\/\\/[^\\s\"'<>]*dashboard\\.stripe\\.com\\/confirm_email[^\\s\"'<>]*/i,
+        /https?:\\/\\/[^\\s\"'<>]*stripe\\.com\\/[^\\s\"'<>]*confirm_email[^\\s\"'<>]*/i,
+        /https?:\\/\\/dashboard\\.stripe\\.com\\/[^\\s\"'<>]*[?&]t=[^\\s\"'<>]*/i,
+        /href=[\"']([^\"']*dashboard\\.stripe\\.com\\/confirm_email[^\"']*)[\"']/i,
+        /href=[\"']([^\"']*stripe\\.com[^\"']*confirm_email[^\"']*)[\"']/i,
+      ];
+      for (const p of patterns) {
+        const m = blob.match(p) || html.match(p) || text.match(p);
+        if (m) {
+          const found = clean(m[1] || m[0]);
+          if (found.startsWith('http')) return found;
+        }
       }
+    }
+
+    // Last resort: scan full document HTML for a Stripe confirm URL.
+    const full = doc.documentElement?.outerHTML || doc.body?.innerHTML || '';
+    const m = full.match(/https?:\\/\\/[^\\s\"'<>]*dashboard\\.stripe\\.com\\/confirm_email[^\\s\"'<>]*/i)
+      || full.match(/https?:\\/\\/[^\\s\"'<>]*stripe\\.com\\/[^\\s\"'<>]*confirm_email[^\\s\"'<>]*/i);
+    if (m) {
+      const found = clean(m[0]);
+      if (found.startsWith('http')) return found;
     }
   }
   return '';
@@ -817,6 +846,34 @@ export async function waitForStripeVerifyLink(timeoutMs = 180_000) {
   const inbox = homeUrl || inboxUrl || siteUrl;
   const deadline = Date.now() + timeoutMs;
 
+  const normalize = (v: string) => (v || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&#38;/g, '&')
+    .replace(/&#x2F;/g, '/')
+    .replace(/&#61;/g, '=')
+    .replace(/&quot;/g, '"')
+    .replace(/[)>.,;"'\]]+$/, '')
+    .trim();
+
+  const extractFromHtml = (html: string) => {
+    const src = (html || '').replace(/&amp;/g, '&').replace(/&#38;/g, '&').replace(/&#x2F;/g, '/').replace(/&#61;/g, '=').replace(/&quot;/g, '"');
+    const patterns = [
+      /https?:\/\/[^\s"'<>]*dashboard\.stripe\.com\/confirm_email[^\s"'<>]*/i,
+      /https?:\/\/[^\s"'<>]*stripe\.com\/[^\s"'<>]*confirm_email[^\s"'<>]*/i,
+      /https?:\/\/dashboard\.stripe\.com\/[^\s"'<>]*[?&]t=[^\s"'<>]*/i,
+      /href=["']([^"']*dashboard\.stripe\.com\/confirm_email[^"']*)["']/i,
+      /href=["']([^"']*stripe\.com[^"']*confirm_email[^"']*)["']/i,
+    ];
+    for (const p of patterns) {
+      const m = src.match(p);
+      if (m) {
+        const found = normalize(m[1] || m[0]);
+        if (found.startsWith('http')) return found;
+      }
+    }
+    return '';
+  };
+
   while (Date.now() < deadline) {
     if (stopRequested) throw new Error('Stopped');
     const found = await Promise.race([
@@ -826,15 +883,38 @@ export async function waitForStripeVerifyLink(timeoutMs = 180_000) {
     if (found && 'stopped' in found) throw new Error('Stopped');
 
     if (found) {
-      const normalize = (v: string) => (v || '').replace(/&amp;/g, '&').replace(/[)>.,;"\]]+$/, '').trim();
       const inline = (found.haystack || '').match(/https?:\/\/[^\s"'<>]*dashboard\.stripe\.com\/confirm_email[^\s"'<>]*/i)?.[0]
         || (found.haystack || '').match(/https?:\/\/[^\s"'<>]*stripe\.com\/[^\s"'<>]*confirm_email[^\s"'<>]*/i)?.[0]
         || (found.preview || '').match(/https?:\/\/[^\s"'<>]*dashboard\.stripe\.com\/confirm_email[^\s"'<>]*/i)?.[0]
         || '';
       if (inline) return { url: normalize(inline), message: { subject: 'Verify your email', preview: found.preview, body: found.haystack || '' } };
 
+      let opened = false;
       if (found.href) {
         await openSite(found.href);
+        opened = true;
+      } else {
+        opened = await run<boolean>(`(arg) => {
+          const want = (arg && arg.want) || 'verify';
+          const rows = Array.from(document.querySelectorAll('[data-qa="message"], a.viewLink[data-mail-id], .email-list li, .message-list li, .mail-list .mail-item, [data-testid="email-item"]'));
+          for (const el of rows) {
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 || r.height === 0) continue;
+            const text = ((el.innerText || el.textContent || '') + '').replace(/\\s+/g, ' ').trim().toLowerCase();
+            if (!/stripe/.test(text)) continue;
+            const isVerify = /verify your email|confirm/.test(text) && !/verification code|\\b\\d{3}-\\d{3}\\b/.test(text);
+            const isCode = /verification code|your stripe verification code|\\b\\d{3}-\\d{3}\\b/.test(text);
+            const ok = want === 'verify' ? (isVerify || !isCode) : (isCode || !isVerify);
+            if (!ok) continue;
+            const link = el.matches('a[href]') ? el : (el.querySelector('a.viewLink[data-mail-id], a[href*="/view/"], a[href*="/message/"]') || el);
+            link.click();
+            return true;
+          }
+          return false;
+        }`, { want: 'verify' }).catch(() => false);
+      }
+
+      if (opened) {
         await sleep(1200);
         let url = normalize(await run<string>(READ_STRIPE_VERIFY_LINK).catch(() => ''));
         if (!url) {
@@ -842,8 +922,35 @@ export async function waitForStripeVerifyLink(timeoutMs = 180_000) {
           while (Date.now() - start < 12_000) {
             if (stopRequested) throw new Error('Stopped');
             url = normalize(await run<string>(READ_STRIPE_VERIFY_LINK).catch(() => ''));
+            if (!url) {
+              const html = await run<string>('() => document.documentElement?.outerHTML || document.body?.innerHTML || ""').catch(() => '');
+              url = extractFromHtml(html);
+            }
             if (url) break;
             await sleep(500);
+          }
+        }
+        if (!url) {
+          const html = await run<string>('() => document.documentElement?.outerHTML || document.body?.innerHTML || ""').catch(() => '');
+          url = extractFromHtml(html);
+          if (!url) {
+            const debug = await run<{ hrefs: string[]; hasIntro: boolean; title: string; bodyText: string }>(`() => {
+              const hrefs = Array.from(document.querySelectorAll('a[href]'))
+                .map((a) => (a.getAttribute('href') || a.href || '').trim())
+                .filter((h) => /stripe|confirm/i.test(h))
+                .slice(0, 20);
+              return {
+                hrefs,
+                hasIntro: !!document.querySelector('.inbox-data-content-intro'),
+                title: (document.querySelector('.user-data-subject')?.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 120),
+                bodyText: (document.querySelector('.inbox-data-content-intro')?.textContent || document.body?.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 200),
+              };
+            }`).catch(() => null);
+            console.warn('[temp-mail] Stripe verify link not found after opening message', {
+              openedHref: found.href || '',
+              preview: (found.preview || '').slice(0, 120),
+              debug,
+            });
           }
         }
         await openSite(inbox).catch(() => {});
