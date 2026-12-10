@@ -183,7 +183,30 @@ const FILL_REGISTER = `(arg) => {
   const okEmail = setVal(email, arg.email);
   const okName = setVal(name, arg.fullName);
   const okPass = setVal(pass, arg.password);
-  return { ok: okEmail && okName && okPass, okEmail, okName, okPass };
+
+  // Stripe register requires marketing/terms consent checkbox before submit can enable.
+  let consentChecked = false;
+  const consent = document.querySelector('#RegisterConsentCheckbox')
+    || q('input[type="checkbox"]').find((el) => /consent|terms|agree|privacy/i.test((el.id||'') + ' ' + (el.name||'') + ' ' + (el.getAttribute('aria-label')||'') + ' ' + (el.closest('label')?.textContent||'') + ' ' + (el.closest('[class*="Checkbox"]')?.parentElement?.textContent||'')))
+    || q('input[type="checkbox"]')[0];
+  if (consent) {
+    if (!consent.checked) {
+      clickEl(consent);
+      // Some styled checkboxes only toggle via label/container.
+      if (!consent.checked) {
+        const label = consent.closest('label') || (consent.id ? document.querySelector('label[for="' + CSS.escape(consent.id) + '"]') : null);
+        if (label) clickEl(label);
+      }
+      if (!consent.checked) {
+        consent.checked = true;
+        consent.dispatchEvent(new Event('input', { bubbles: true }));
+        consent.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
+    consentChecked = !!consent.checked;
+  }
+
+  return { ok: okEmail && okName && okPass, okEmail, okName, okPass, consentChecked };
 }`;
 
 const SUBMIT_REGISTER = `() => {
@@ -345,15 +368,24 @@ export const stripeService: AutomationService = {
     if (stop()) throw new Error('Stopped');
     await maybePause('register_settle');
     await log('stripe: filling register form');
-    const filled = await view.evaluate<{ ok: boolean; okEmail: boolean; okName: boolean; okPass: boolean }>(FILL_REGISTER, {
+    const filled = await view.evaluate<{ ok: boolean; okEmail: boolean; okName: boolean; okPass: boolean; consentChecked?: boolean }>(FILL_REGISTER, {
       email: tempMail?.address ?? '',
       fullName: `${registration.firstName} ${registration.lastName}`,
       password: registration.password,
     });
     if (!filled.ok) throw new Error(`Stripe: register form not filled (email=${filled.okEmail} name=${filled.okName} pass=${filled.okPass})`);
+    await log('stripe: register form filled', { consentChecked: !!filled.consentChecked });
 
     await maybePause('before_register_submit');
-    const submitted = await view.evaluate<{ ok: boolean; reason?: string; text?: string }>(SUBMIT_REGISTER);
+    let submitted = await view.evaluate<{ ok: boolean; reason?: string; text?: string }>(SUBMIT_REGISTER);
+    if (!submitted.ok && submitted.reason === 'submit-disabled') {
+      // Consent/validation can enable the button slightly after field events.
+      for (let i = 0; i < 20 && !stop(); i++) {
+        await sleep(250);
+        submitted = await view.evaluate<{ ok: boolean; reason?: string; text?: string }>(SUBMIT_REGISTER);
+        if (submitted.ok || submitted.reason !== 'submit-disabled') break;
+      }
+    }
     if (!submitted.ok) throw new Error(`Stripe: create account not submitted (${submitted.reason || 'unknown'})`);
     await log('stripe: create account submitted', { button: submitted.text || '' });
 
