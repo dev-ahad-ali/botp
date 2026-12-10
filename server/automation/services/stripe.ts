@@ -5,7 +5,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const pause = () => sleep(400);
 
 const BASE_URL = 'https://dashboard.stripe.com/register';
-const SETTINGS_URL = 'https://dashboard.stripe.com/acct_1UkkC5EGiAO8WTgW/test/settings';
+const DEFAULT_SETTINGS_URL = 'https://dashboard.stripe.com/settings';
 
 type Stage =
   | 'register'
@@ -329,12 +329,42 @@ const CLICK_EMAIL_VERIFIED_DONE = `() => {
   };
 }`;
 
+const GET_SETTINGS_URL = `() => {
+  const norm = (href) => {
+    if (!href) return '';
+    if (href.startsWith('http')) return href;
+    if (href.startsWith('/')) return location.origin + href;
+    return '';
+  };
+  const candidates = [
+    document.querySelector('a[data-testid="chrome-settings-menu-trigger"][href]'),
+    ...Array.from(document.querySelectorAll('a[href]')),
+  ].filter(Boolean);
+
+  for (const a of candidates) {
+    const href = (a.getAttribute('href') || '').trim();
+    if (!href) continue;
+    const abs = norm(href);
+    if (!abs) continue;
+    if (/\\/settings\\/user(?:[/?#]|$)/i.test(abs)) return abs.replace(/\\/settings\\/user(?=[/?#]|$).*/i, '/settings');
+    if (/\\/settings(?:[/?#]|$)/i.test(abs) && !/\/settings\/(team|billing|tax|integration)/i.test(abs)) return abs;
+  }
+
+  const m = (location.pathname || '').match(/^(\\/acct_[^/]+)/i) || (location.href || '').match(/(\\/acct_[^/]+)/i);
+  if (m) return location.origin + m[1] + '/settings';
+  return location.origin + '/settings';
+}`;
+
 const CLICK_PERSONAL_DETAILS = `() => {
   ${DOC_HELPERS}
-  const link = q('a,button,[role="button"]').find((el) => /personal details/i.test(textOf(el)) || /\/settings\/user\b/i.test(el.getAttribute('href')||''));
+  const all = Array.from(document.querySelectorAll('a[href], button, [role="button"]')).filter(visible);
+  const link =
+    all.find((el) => /\\/settings\\/user(?:[/?#]|$)/i.test(el.getAttribute('href') || ''))
+    || all.find((el) => /personal details/i.test(textOf(el)))
+    || all.find((el) => /personal details/i.test((el.getAttribute('aria-label')||'')));
   if (!link) return { ok: false, reason: 'personal-details-not-found' };
   clickEl(link);
-  return { ok: true, text: textOf(link).slice(0, 60) };
+  return { ok: true, text: textOf(link).slice(0, 80), href: (link.getAttribute('href') || '').slice(0, 200) };
 }`;
 
 const CLICK_ADD_CONTACT_PHONE = `() => {
@@ -526,34 +556,61 @@ export const stripeService: AutomationService = {
     // Skip forms 3/4/5 and go directly to settings.
     if (stop()) throw new Error('Stopped');
     await maybePause('before_open_settings');
-    await log('stripe: opening settings page', { url: SETTINGS_URL });
-    try {
-      await view.goto(SETTINGS_URL);
-    } catch (err) {
-      await log('stripe: settings goto failed, retrying', { error: err instanceof Error ? err.message : String(err) });
-      await sleep(1_000);
-      await view.goto(SETTINGS_URL);
-    }
+    const settingsUrl = await view.evaluate<string>(GET_SETTINGS_URL).catch(() => DEFAULT_SETTINGS_URL);
+    const targetSettingsUrl = settingsUrl || DEFAULT_SETTINGS_URL;
+    await log('stripe: opening settings page', { url: targetSettingsUrl });
+
+    const navigateToSettings = async () => {
+      const current = await view.evaluate<string>('() => location.href').catch(() => '');
+      if (/\/settings(?:[/?#]|$)/i.test(current) && !/\/settings\/user(?:[/?#]|$)/i.test(current)) {
+        await log('stripe: already on settings URL, reloading to ensure content renders', { href: current });
+      }
+      try {
+        await view.goto(targetSettingsUrl);
+      } catch (err) {
+        await log('stripe: settings goto failed, trying in-page navigation', { error: err instanceof Error ? err.message : String(err), url: targetSettingsUrl });
+        await view.evaluate(`(url) => { location.assign(url); return true; }`, targetSettingsUrl).catch(() => null);
+      }
+    };
+
+    await navigateToSettings();
     try {
       await waitForStripeReady(view, 'settings', stop, 120_000, proxyEnabled);
     } catch (err) {
       // Retry once; sometimes Stripe lands on a shell page before settings content renders.
       const href = await view.evaluate<string>('() => location.href').catch(() => '');
-      await log('stripe: settings page not ready, retrying navigation', { href, error: err instanceof Error ? err.message : String(err) });
-      if (stop()) throw err;
-      await view.goto(SETTINGS_URL);
-      await waitForStripeReady(view, 'settings', stop, 120_000, proxyEnabled);
+      const onSettingsUrl = /\/settings(?:[/?#]|$)/i.test(href) && !/\/settings\/user(?:[/?#]|$)/i.test(href);
+      if (onSettingsUrl) {
+        await log('stripe: settings URL loaded but readiness probe missed, continuing', { href, error: err instanceof Error ? err.message : String(err) });
+      } else {
+        await log('stripe: settings page not ready, retrying navigation', { href, error: err instanceof Error ? err.message : String(err), url: targetSettingsUrl });
+        if (stop()) throw err;
+        await sleep(1_000);
+        await navigateToSettings();
+        await waitForStripeReady(view, 'settings', stop, 120_000, proxyEnabled);
+      }
     }
+    const settingsHref = await view.evaluate<string>('() => location.href').catch(() => '');
+    await log('stripe: settings page ready', { href: settingsHref });
     await maybePause('settings_settle');
 
     // Form-6: click Personal details.
     await log('stripe: opening personal details');
-    const pd = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_PERSONAL_DETAILS);
+    let pd = await view.evaluate<{ ok: boolean; reason?: string; text?: string; href?: string }>(CLICK_PERSONAL_DETAILS);
+    if (!pd.ok) {
+      const start = Date.now();
+      while (!stop() && Date.now() - start < 15_000) {
+        await sleep(500);
+        pd = await view.evaluate<{ ok: boolean; reason?: string; text?: string; href?: string }>(CLICK_PERSONAL_DETAILS);
+        if (pd.ok) break;
+      }
+    }
     if (!pd.ok) {
       // maybe already on personal details
       const s = await readStage(view);
       if (s !== 'personal') throw new Error(`Stripe: personal details link not found (${pd.reason || 'unknown'})`);
     } else {
+      await log('stripe: personal details clicked', { text: pd.text || '', href: pd.href || '' });
       await waitForAnyStage(view, ['personal'], stop, 60_000);
     }
     await maybePause('personal_settle');
