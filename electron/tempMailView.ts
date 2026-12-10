@@ -351,19 +351,49 @@ const FIND_STRIPE_MESSAGE = `(arg) => {
 }`;
 
 const READ_STRIPE_CODE = `(arg) => {
+  const norm = (v) => (v || '').replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim();
+  const messageScopes = [
+    document.querySelector('.inbox-data-content-intro'),
+    document.querySelector('.inbox-data-content'),
+    document.querySelector('[data-qa="message-body"]'),
+    document.querySelector('.message__body'),
+    document.querySelector('.email-content'),
+    document.querySelector('.mail-content'),
+    document.querySelector('.message-body'),
+    document.querySelector('[data-testid="email-body"]'),
+    document.querySelector('article'),
+  ].filter(Boolean);
+
+  const subject = norm(document.querySelector('.user-data-subject h4, .user-data-subject, [class*="subject"]')?.textContent || '');
+  const scopeTexts = messageScopes.map((el) => norm(el.innerText || el.textContent || '')).filter(Boolean);
   const sources = [
-    arg?.preview || '',
-    arg?.haystack || '',
-    document.querySelector('.user-data-subject h4, .user-data-subject, [class*="subject"]')?.textContent || '',
-    document.body.innerText || '',
-  ].map((v) => (v || '').replace(/\u00a0/g, ' '));
+    norm(arg?.preview || ''),
+    norm(arg?.haystack || ''),
+    subject,
+    ...scopeTexts,
+  ].filter(Boolean);
+
+  // Prefer the explicit Stripe format first (e.g. 098-466).
   for (const text of sources) {
-    const m = text.match(/\b(\d{3}-\d{3})\b/);
+    const m = text.match(/\\b(\\d{3}-\\d{3})\\b/);
     if (m) return m[1];
   }
+  // Then 6 digits near "verification code".
   for (const text of sources) {
-    const m = text.match(/verification code[^0-9]{0,40}(\d{6})\b/i) || text.match(/\b(\d{6})\b/);
-    if (m) return m[1];
+    const m = text.match(/verification code[^0-9]{0,80}(\\d{3}[\\s-]?\\d{3})\\b/i)
+      || text.match(/verification code[^0-9]{0,80}(\\d{6})\\b/i);
+    if (m) return (m[1] || '').replace(/\\s+/g, '');
+  }
+
+  // Loose fallback ONLY from opened-message content scopes (never whole inbox/body),
+  // so we don't grab random 6-digit numbers from inbox chrome while deciding whether to open.
+  const hasOpenedMessage = messageScopes.length > 0 || /\\/view\\//.test(location.pathname || '');
+  if (hasOpenedMessage) {
+    for (const text of scopeTexts) {
+      // Avoid obvious years/timestamps by requiring a standalone 6-digit token.
+      const m = text.match(/\\b(\\d{6})\\b/);
+      if (m) return m[1];
+    }
   }
   return '';
 }`;
@@ -461,9 +491,10 @@ export function findOtp(text: string) {
 }
 
 export function findStripeCode(text: string) {
-  const normalized = (text || '').replace(/\u00a0/g, ' ');
+  const normalized = (text || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
   return normalized.match(/\b(\d{3}-\d{3})\b/)?.[1]
-    ?? normalized.match(/verification code[^0-9]{0,40}(\d{6})\b/i)?.[1]
+    ?? normalized.match(/verification code[^0-9]{0,60}(\d{3}[\s-]?\d{3})\b/i)?.[1]?.replace(/\s+/g, '')
+    ?? normalized.match(/verification code[^0-9]{0,60}(\d{6})\b/i)?.[1]
     ?? normalized.match(/\b(\d{6})\b/)?.[1]
     ?? null;
 }
@@ -818,14 +849,44 @@ export async function waitForStripeCode(timeoutMs = 180_000) {
     if (found && 'stopped' in found) throw new Error('Stopped');
 
     if (found) {
-      let code = await run<string>(READ_STRIPE_CODE, { preview: found.preview, haystack: found.haystack }).catch(() => '');
-      if (!code && found.href) {
+      let code = '';
+      if (found.href) {
+        // Always open the message first (previous stable behavior). The code is in the opened email body.
         await openSite(found.href);
-        await sleep(900);
+        await sleep(1200);
         code = await run<string>(READ_STRIPE_CODE, { preview: found.preview, haystack: found.haystack }).catch(() => '');
+
+        if (!code) {
+          // Fallback: read full page text/html in Node and parse with tolerant regex.
+          const snapshot = await run<{ text: string; html: string }>(`() => {
+            const scopes = [
+              document.querySelector('.inbox-data-content-intro'),
+              document.querySelector('.inbox-data-content'),
+              document.querySelector('[data-qa="message-body"]'),
+              document.querySelector('.message__body'),
+              document.body,
+            ].filter(Boolean);
+            const text = scopes.map((el) => (el.innerText || el.textContent || '')).join('\\n');
+            const html = scopes.map((el) => el.innerHTML || '').join('\\n');
+            return { text: (text || '').slice(0, 20000), html: (html || '').slice(0, 20000) };
+          }`).catch(() => ({ text: '', html: '' }));
+          code = findStripeCode(`${snapshot.text}\n${snapshot.html}`) || '';
+          if (!code) {
+            console.warn('[temp-mail] Stripe code not found after opening message', {
+              href: found.href,
+              preview: (found.preview || '').slice(0, 160),
+              textSample: (snapshot.text || '').replace(/\s+/g, ' ').slice(0, 240),
+            });
+          }
+        }
+
         await openSite(inbox).catch(() => {});
         await sleep(400);
+      } else {
+        // No direct link available; try safe extraction from preview/haystack only.
+        code = findStripeCode(`${found.preview || ''}\n${found.haystack || ''}`) || '';
       }
+
       if (code) {
         return { code, message: { subject: 'Stripe verification code', preview: found.preview, body: found.haystack || '' } };
       }
