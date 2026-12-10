@@ -236,7 +236,20 @@ const SUBMIT_BUSINESS = `() => {
 
 const CLICK_EMAIL_VERIFIED_DONE = `() => {
   ${DOC_HELPERS}
-  const all = Array.from(document.querySelectorAll('button, [role="button"], a[role="button"], input[type="submit"], a, [data-testid]'))
+  const allDeep = (selector) => {
+    const out = [];
+    const walk = (root) => {
+      if (!root || !root.querySelectorAll) return;
+      for (const el of Array.from(root.querySelectorAll(selector))) out.push(el);
+      for (const el of Array.from(root.querySelectorAll('*'))) {
+        if (el.shadowRoot) walk(el.shadowRoot);
+      }
+    };
+    walk(document);
+    return out;
+  };
+
+  const all = allDeep('button, [role="button"], a[role="button"], input[type="submit"], a, [data-testid]')
     .filter(visible)
     .filter((el, i, arr) => arr.indexOf(el) === i);
 
@@ -245,19 +258,21 @@ const CLICK_EMAIL_VERIFIED_DONE = `() => {
     || all.find((el) => /go to dashboard/i.test(textOf(el)))
     || all.find((el) => /^continue$/i.test(textOf(el)) && !!el.closest('[role="dialog"], [class*="Dialog"], [class*="Modal"]'))
     || all.find((el) => /^close$/i.test(textOf(el)) && !!el.closest('[role="dialog"], [class*="Dialog"], [class*="Modal"]'))
-    || all.find((el) => /email[-_ ]?verified.*(done|close|continue)|go[-_ ]?to[-_ ]?dashboard/i.test((el.getAttribute('data-testid')||'') + ' ' + (el.getAttribute('data-db-analytics-name')||'') + ' ' + textOf(el)));
+    || all.find((el) => /email[-_ ]?verified.*(done|close|continue)|go[-_ ]?to[-_ ]?dashboard|done/i.test((el.getAttribute('data-testid')||'') + ' ' + (el.getAttribute('data-db-analytics-name')||'') + ' ' + (el.getAttribute('aria-label')||'')));
 
   if (btn) { clickEl(btn); return { ok: true, text: textOf(btn).slice(0, 60) }; }
 
-  // Fallback: any visible element whose direct text is exactly "Done"
-  const anyDone = Array.from(document.querySelectorAll('*')).find((el) => {
+  // Fallback: any visible element whose text is exactly "Done"
+  const anyDone = allDeep('*').find((el) => {
     if (!visible(el)) return false;
     const t = ((el.innerText || el.textContent || '') + '').replace(/\\s+/g, ' ').trim();
-    return /^done$/i.test(t) && el.children.length <= 1;
+    if (!/^done$/i.test(t)) return false;
+    // prefer leaf-ish/clickable elements
+    return el.children.length <= 2;
   });
   if (anyDone) { clickEl(anyDone); return { ok: true, text: textOf(anyDone).slice(0, 60), via: 'fallback' }; }
 
-  return { ok: false, reason: 'done-not-found', seen: all.slice(0, 16).map((el) => textOf(el).slice(0, 40)).filter(Boolean) };
+  return { ok: false, reason: 'done-not-found', seen: all.slice(0, 20).map((el) => textOf(el).slice(0, 40)).filter(Boolean) };
 }`;
 
 const CLICK_PERSONAL_DETAILS = `() => {
