@@ -517,7 +517,8 @@ export const stripeService: AutomationService = {
       const cont = await view.evaluate<{ ok: boolean; reason?: string }>(SUBMIT_BUSINESS);
       if (!cont.ok) throw new Error(`Stripe: business continue not submitted (${cont.reason || 'unknown'})`);
       await log('stripe: business name submitted');
-      await waitForStageChange(view, 'business', stop, 60_000).catch(() => undefined);
+      // Stripe may transition through intermediate onboarding forms; skip them by going to settings.
+      await sleep(2_000);
     } else {
       await log('stripe: business form not shown, continuing', { stage: stageAfterVerify });
     }
@@ -525,9 +526,24 @@ export const stripeService: AutomationService = {
     // Skip forms 3/4/5 and go directly to settings.
     if (stop()) throw new Error('Stopped');
     await maybePause('before_open_settings');
-    await log('stripe: opening settings page');
-    await view.goto(SETTINGS_URL);
-    await waitForStripeReady(view, 'settings', stop, 120_000, proxyEnabled);
+    await log('stripe: opening settings page', { url: SETTINGS_URL });
+    try {
+      await view.goto(SETTINGS_URL);
+    } catch (err) {
+      await log('stripe: settings goto failed, retrying', { error: err instanceof Error ? err.message : String(err) });
+      await sleep(1_000);
+      await view.goto(SETTINGS_URL);
+    }
+    try {
+      await waitForStripeReady(view, 'settings', stop, 120_000, proxyEnabled);
+    } catch (err) {
+      // Retry once; sometimes Stripe lands on a shell page before settings content renders.
+      const href = await view.evaluate<string>('() => location.href').catch(() => '');
+      await log('stripe: settings page not ready, retrying navigation', { href, error: err instanceof Error ? err.message : String(err) });
+      if (stop()) throw err;
+      await view.goto(SETTINGS_URL);
+      await waitForStripeReady(view, 'settings', stop, 120_000, proxyEnabled);
+    }
     await maybePause('settings_settle');
 
     // Form-6: click Personal details.
