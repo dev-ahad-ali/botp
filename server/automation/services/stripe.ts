@@ -629,7 +629,9 @@ export const stripeService: AutomationService = {
       const codeMsg = await tempMail.waitForStripeCode(180_000);
       if (stop()) throw new Error('Stopped');
       const code = (codeMsg.code || '').replace(/\D/g, '').slice(0, 6);
-      if (code.length !== 6) throw new Error(`Stripe: invalid verification code (${codeMsg.code || 'empty'})`);
+      if (code.length !== 6 || /^(\d)\1{5}$/.test(code)) {
+        throw new Error(`Stripe: invalid verification code (${codeMsg.code || 'empty'})`);
+      }
       await maybePause('before_phone_code_fill');
       const filledCode = await view.evaluate<{ ok: boolean; reason?: string }>(FILL_PHONE_CODE, code);
       if (!filledCode.ok) throw new Error(`Stripe: phone code input not found (${filledCode.reason || 'unknown'})`);
@@ -659,7 +661,7 @@ export const stripeService: AutomationService = {
           if (stage === 'phone_code') {
             const codeMsg = await tempMail.waitForStripeCode(180_000);
             const code = (codeMsg.code || '').replace(/\D/g, '').slice(0, 6);
-            if (code.length === 6) await view.evaluate(FILL_PHONE_CODE, code);
+            if (code.length === 6 && !/^(\d)\1{5}$/.test(code)) await view.evaluate(FILL_PHONE_CODE, code);
             await waitForAnyStage(view, ['phone_form'], stop, 60_000).catch(() => undefined);
             stage = await readStage(view);
           }

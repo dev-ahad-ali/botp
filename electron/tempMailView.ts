@@ -355,21 +355,86 @@ const READ_STRIPE_CODE = `(arg) => {
   const isPlausible = (digits) => digits.length === 6 && !/^(\\d)\\1{5}$/.test(digits);
   const format = (digits) => digits.slice(0, 3) + '-' + digits.slice(3, 6);
 
-  const messageScopes = [
-    document.querySelector('.inbox-data-content-intro'),
-    document.querySelector('.inbox-data-content'),
-    document.querySelector('[data-qa="message-body"]'),
-    document.querySelector('.message__body'),
-    document.querySelector('.email-content'),
-    document.querySelector('.mail-content'),
-    document.querySelector('.message-body'),
-    document.querySelector('[data-testid="email-body"]'),
-    document.querySelector('article'),
-  ].filter(Boolean);
+  const collectDocs = () => {
+    const docs = [document];
+    for (const frame of Array.from(document.querySelectorAll('iframe'))) {
+      try {
+        const d = frame.contentDocument || frame.contentWindow?.document;
+        if (d) docs.push(d);
+      } catch {}
+    }
+    return docs;
+  };
 
-  const subject = norm(document.querySelector('.user-data-subject h4, .user-data-subject, [class*="subject"]')?.textContent || '');
-  const scopeTexts = messageScopes.map((el) => norm(el.innerText || el.textContent || '')).filter(Boolean);
-  const onMessagePage = /\\/view\\//.test(location.pathname || '') || messageScopes.length > 0;
+  const docs = collectDocs();
+  const contentSelectors = [
+    '.inbox-data-content-intro',
+    '.inbox-data-content',
+    '[data-qa="message-body"]',
+    '.message__body',
+    '.email-content',
+    '.mail-content',
+    '.message-body',
+    '[data-testid="email-body"]',
+    'article',
+  ];
+
+  const contentScopes = [];
+  for (const doc of docs) {
+    for (const sel of contentSelectors) {
+      for (const el of Array.from(doc.querySelectorAll(sel))) contentScopes.push(el);
+    }
+  }
+
+  const onMessagePage = /\\/view\\//.test(location.pathname || '') || contentScopes.length > 0;
+
+  // Most precise: find a standalone code element inside the opened message content.
+  // Stripe temp-mail code is commonly rendered as a big bold span/td with "098-466".
+  const extractFromElements = (root) => {
+    const els = Array.from(root.querySelectorAll('td, span, p, div, strong, b, font, h1, h2, h3, h4, h5'));
+    for (const el of els) {
+      const t = norm(el.textContent || '');
+      if (!t) continue;
+      const exact = t.match(/^(\\d{3}-\\d{3})$/) || t.match(/^(\\d{6})$/);
+      if (exact) {
+        const digits = (exact[1] || '').replace(/\\D/g, '');
+        if (isPlausible(digits)) return format(digits);
+      }
+    }
+    return '';
+  };
+
+  if (onMessagePage) {
+    for (const scope of contentScopes) {
+      const code = extractFromElements(scope);
+      if (code) return code;
+    }
+  }
+
+  const subject = norm((() => {
+    for (const doc of docs) {
+      const el = doc.querySelector('.user-data-subject h4, .user-data-subject, [class*="subject"]');
+      const t = norm(el?.textContent || '');
+      if (t) return t;
+    }
+    return '';
+  })());
+
+  const scopeTexts = [];
+  const seen = new Set();
+  for (const el of contentScopes) {
+    const t = norm(el.innerText || el.textContent || '');
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    scopeTexts.push(t);
+  }
+  // Include body text as a fallback source only when opened (helps if structure differs).
+  if (onMessagePage) {
+    for (const doc of docs) {
+      const t = norm(doc.body?.innerText || doc.body?.textContent || '');
+      if (t && !seen.has(t)) { seen.add(t); scopeTexts.push(t); }
+    }
+  }
 
   // When a message is opened, trust only opened message content (not inbox row preview/haystack).
   const sources = onMessagePage
@@ -385,8 +450,8 @@ const READ_STRIPE_CODE = `(arg) => {
       if (isPlausible(digits)) return format(digits);
     }
     // 6 digits near "verification code"
-    const near = text.match(/verification code[^0-9]{0,80}(\\d{3}[\\s-]?\\d{3})\\b/i)
-      || text.match(/verification code[^0-9]{0,80}(\\d{6})\\b/i);
+    const near = text.match(/verification code[^0-9]{0,120}(\\d{3}[\\s-]?\\d{3})\\b/i)
+      || text.match(/verification code[^0-9]{0,120}(\\d{6})\\b/i);
     if (near) {
       const digits = (near[1] || '').replace(/\\D/g, '').slice(0, 6);
       if (isPlausible(digits)) return format(digits);
