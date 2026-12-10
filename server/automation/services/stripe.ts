@@ -236,12 +236,28 @@ const SUBMIT_BUSINESS = `() => {
 
 const CLICK_EMAIL_VERIFIED_DONE = `() => {
   ${DOC_HELPERS}
+  const all = Array.from(document.querySelectorAll('button, [role="button"], a[role="button"], input[type="submit"], a, [data-testid]'))
+    .filter(visible)
+    .filter((el, i, arr) => arr.indexOf(el) === i);
+
   const btn = byTestId('email-verified-dialog-close-button')
-    || buttons().find((el) => /go to dashboard|continue|done|close/i.test(textOf(el)) && /email-verified|dashboard|close/i.test((el.getAttribute('data-testid')||'') + ' ' + (el.getAttribute('data-db-analytics-name')||'') + ' ' + textOf(el)));
-  if (btn && enabled(btn)) { clickEl(btn); return { ok: true, text: textOf(btn).slice(0, 60) }; }
-  const fallback = buttons().find((el) => /go to dashboard/i.test(textOf(el)));
-  if (fallback) { clickEl(fallback); return { ok: true, text: textOf(fallback).slice(0, 60) }; }
-  return { ok: false, reason: 'done-not-found' };
+    || all.find((el) => /^done$/i.test(textOf(el)))
+    || all.find((el) => /go to dashboard/i.test(textOf(el)))
+    || all.find((el) => /^continue$/i.test(textOf(el)) && !!el.closest('[role="dialog"], [class*="Dialog"], [class*="Modal"]'))
+    || all.find((el) => /^close$/i.test(textOf(el)) && !!el.closest('[role="dialog"], [class*="Dialog"], [class*="Modal"]'))
+    || all.find((el) => /email[-_ ]?verified.*(done|close|continue)|go[-_ ]?to[-_ ]?dashboard/i.test((el.getAttribute('data-testid')||'') + ' ' + (el.getAttribute('data-db-analytics-name')||'') + ' ' + textOf(el)));
+
+  if (btn) { clickEl(btn); return { ok: true, text: textOf(btn).slice(0, 60) }; }
+
+  // Fallback: any visible element whose direct text is exactly "Done"
+  const anyDone = Array.from(document.querySelectorAll('*')).find((el) => {
+    if (!visible(el)) return false;
+    const t = ((el.innerText || el.textContent || '') + '').replace(/\\s+/g, ' ').trim();
+    return /^done$/i.test(t) && el.children.length <= 1;
+  });
+  if (anyDone) { clickEl(anyDone); return { ok: true, text: textOf(anyDone).slice(0, 60), via: 'fallback' }; }
+
+  return { ok: false, reason: 'done-not-found', seen: all.slice(0, 16).map((el) => textOf(el).slice(0, 40)).filter(Boolean) };
 }`;
 
 const CLICK_PERSONAL_DETAILS = `() => {
@@ -404,12 +420,12 @@ export const stripeService: AutomationService = {
     // Click Done/Go to Dashboard on verified screen (if present), then proceed.
     // Give the verified confirmation UI time to fully render before looking for the button.
     await sleep(4_500);
-    let done = await view.evaluate<{ ok: boolean; text?: string; reason?: string }>(CLICK_EMAIL_VERIFIED_DONE);
+    let done = await view.evaluate<{ ok: boolean; text?: string; reason?: string; seen?: string[] }>(CLICK_EMAIL_VERIFIED_DONE);
     if (!done.ok) {
       const start = Date.now();
-      while (!stop() && Date.now() - start < 8_000) {
+      while (!stop() && Date.now() - start < 10_000) {
         await sleep(500);
-        done = await view.evaluate<{ ok: boolean; text?: string; reason?: string }>(CLICK_EMAIL_VERIFIED_DONE);
+        done = await view.evaluate<{ ok: boolean; text?: string; reason?: string; seen?: string[] }>(CLICK_EMAIL_VERIFIED_DONE);
         if (done.ok) break;
       }
     }
@@ -418,7 +434,7 @@ export const stripeService: AutomationService = {
       await maybePause('after_email_verified_click');
       await waitForStageChange(view, 'email_verified', stop, 60_000).catch(() => undefined);
     } else {
-      await log('stripe: email verified confirmation not shown, continuing', { stage: await readStage(view).catch(() => 'unknown') });
+      await log('stripe: email verified confirmation not shown, continuing', { stage: await readStage(view).catch(() => 'unknown'), seen: (done.seen || []).slice(0, 8) });
     }
 
     // Business name form (form-2).
