@@ -402,13 +402,23 @@ export const stripeService: AutomationService = {
     await maybePause('after_verify_link_load');
 
     // Click Done/Go to Dashboard on verified screen (if present), then proceed.
-    const done = await view.evaluate<{ ok: boolean; text?: string; reason?: string }>(CLICK_EMAIL_VERIFIED_DONE);
+    // Give the verified confirmation UI time to fully render before looking for the button.
+    await sleep(4_500);
+    let done = await view.evaluate<{ ok: boolean; text?: string; reason?: string }>(CLICK_EMAIL_VERIFIED_DONE);
+    if (!done.ok) {
+      const start = Date.now();
+      while (!stop() && Date.now() - start < 8_000) {
+        await sleep(500);
+        done = await view.evaluate<{ ok: boolean; text?: string; reason?: string }>(CLICK_EMAIL_VERIFIED_DONE);
+        if (done.ok) break;
+      }
+    }
     if (done.ok) {
       await log('stripe: email verified confirmation clicked', { button: done.text || '' });
       await maybePause('after_email_verified_click');
       await waitForStageChange(view, 'email_verified', stop, 60_000).catch(() => undefined);
     } else {
-      await log('stripe: email verified confirmation not shown, continuing');
+      await log('stripe: email verified confirmation not shown, continuing', { stage: await readStage(view).catch(() => 'unknown') });
     }
 
     // Business name form (form-2).
