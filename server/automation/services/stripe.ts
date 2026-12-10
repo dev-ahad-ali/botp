@@ -236,6 +236,17 @@ const SUBMIT_BUSINESS = `() => {
 
 const CLICK_EMAIL_VERIFIED_DONE = `() => {
   ${DOC_HELPERS}
+  const norm = (t) => (t || '').replace(/\\s+/g, ' ').trim();
+  const isDoneText = (t) => /^done$/i.test(norm(t));
+
+  const docs = [document];
+  for (const frame of Array.from(document.querySelectorAll('iframe'))) {
+    try {
+      const d = frame.contentDocument || frame.contentWindow?.document;
+      if (d) docs.push(d);
+    } catch {}
+  }
+
   const allDeep = (selector) => {
     const out = [];
     const walk = (root) => {
@@ -245,30 +256,35 @@ const CLICK_EMAIL_VERIFIED_DONE = `() => {
         if (el.shadowRoot) walk(el.shadowRoot);
       }
     };
-    walk(document);
+    for (const doc of docs) walk(doc);
     return out;
   };
 
-  const all = allDeep('button, [role="button"], a[role="button"], input[type="submit"], a, [data-testid], [class*="Button"], [class*="button"]')
-    .filter(visible)
+  const rectVisible = (el) => {
+    if (!el) return false;
+    const r = el.getBoundingClientRect?.();
+    const style = window.getComputedStyle?.(el);
+    return !!r && r.width > 0 && r.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none'));
+  };
+
+  const all = allDeep('button, [role="button"], a[role="button"], input[type="submit"], input[type="button"], a, [data-testid], [class*="Button"], [class*="button"]')
+    .filter((el) => visible(el) || rectVisible(el))
     .filter((el, i, arr) => arr.indexOf(el) === i);
 
-  const norm = (t) => (t || '').replace(/\\s+/g, ' ').trim();
-  const isDoneText = (t) => /^done$/i.test(norm(t));
   const textIsDone = (el) => isDoneText(textOf(el)) || isDoneText(el.getAttribute?.('aria-label') || '') || isDoneText(el.getAttribute?.('title') || '') || isDoneText(el.value || '');
 
-  const btn = byTestId('email-verified-dialog-close-button')
+  const btn = allDeep('[data-testid="email-verified-dialog-close-button"]').find((el) => visible(el) || rectVisible(el))
     || all.find((el) => textIsDone(el))
     || all.find((el) => /go to dashboard/i.test(textOf(el)))
     || all.find((el) => /^continue$/i.test(textOf(el)) && !!el.closest('[role="dialog"], [class*="Dialog"], [class*="Modal"]'))
     || all.find((el) => /^close$/i.test(textOf(el)) && !!el.closest('[role="dialog"], [class*="Dialog"], [class*="Modal"]'))
     || all.find((el) => /email[-_ ]?verified.*(done|close|continue)|go[-_ ]?to[-_ ]?dashboard|(^|[^a-z])done([^a-z]|$)/i.test((el.getAttribute('data-testid')||'') + ' ' + (el.getAttribute('data-db-analytics-name')||'') + ' ' + (el.getAttribute('aria-label')||'') + ' ' + (el.className||'')));
 
-  if (btn) { clickEl(btn); return { ok: true, text: (textOf(btn) || btn.getAttribute?.('aria-label') || '').slice(0, 60) }; }
+  if (btn) { clickEl(btn); return { ok: true, text: (textOf(btn) || btn.getAttribute?.('aria-label') || btn.value || '').slice(0, 60) }; }
 
-  // Fallback: any visible element whose text/aria is exactly "Done" (prefer smallest/clickable).
+  // Fallback: any visible element whose text/aria/value is exactly "Done" (prefer smallest/clickable).
   const doneCandidates = allDeep('button, [role="button"], a, span, div, p, label, input[type="submit"], input[type="button"]')
-    .filter(visible)
+    .filter((el) => visible(el) || rectVisible(el))
     .filter((el) => {
       const t = textOf(el);
       const aria = norm(el.getAttribute?.('aria-label') || el.getAttribute?.('title') || '');
@@ -279,26 +295,27 @@ const CLICK_EMAIL_VERIFIED_DONE = `() => {
       const r = el.getBoundingClientRect();
       return { el, area: r.width * r.height, w: r.width, h: r.height };
     })
-    .filter((x) => x.w < 600 && x.h < 200)
+    .filter((x) => x.w < 700 && x.h < 240)
     .sort((a, b) => a.area - b.area);
 
   if (doneCandidates.length) {
     const picked = doneCandidates[0].el;
     const clickable = picked.closest('button, [role="button"], a, input[type="submit"], input[type="button"]') || picked;
     clickEl(clickable);
-    return { ok: true, text: (textOf(clickable) || clickable.getAttribute?.('aria-label') || '').slice(0, 60), via: 'fallback' };
+    return { ok: true, text: (textOf(clickable) || clickable.getAttribute?.('aria-label') || clickable.value || '').slice(0, 60), via: 'fallback' };
   }
 
   // Last resort: if "Email verified" dialog is present, click its primary-looking action.
   const body = ((document.body?.innerText || '') + '').toLowerCase();
   if (/email verified/.test(body)) {
-    const dialogs = allDeep('[role="dialog"], [class*="Dialog"], [class*="Modal"], [aria-modal="true"]').filter(visible);
-    const scopes = dialogs.length ? dialogs : [document.body];
+    const dialogs = allDeep('[role="dialog"], [class*="Dialog"], [class*="Modal"], [aria-modal="true"]').filter((el) => visible(el) || rectVisible(el));
+    const scopes = dialogs.length ? dialogs : docs;
     for (const scope of scopes) {
-      const scopeButtons = Array.from(scope.querySelectorAll?.('button, [role="button"], a[role="button"], input[type="submit"], input[type="button"], a') || [])
-        .filter(visible);
-      const primary = scopeButtons.find((el) => /done|go to dashboard|continue|close/i.test(textOf(el) + ' ' + (el.getAttribute('aria-label')||'')))
-        || scopeButtons.find((el) => /primary|confirm|submit/i.test((el.className||'') + ' ' + (el.getAttribute('data-db-analytics-name')||'')))
+      const root = scope.querySelectorAll ? scope : scope;
+      const scopeButtons = Array.from(root.querySelectorAll?.('button, [role="button"], a[role="button"], input[type="submit"], input[type="button"], a') || [])
+        .filter((el) => visible(el) || rectVisible(el));
+      const primary = scopeButtons.find((el) => /(^|\\b)(done|go to dashboard|continue|close)(\\b|$)/i.test(norm(textOf(el) + ' ' + (el.getAttribute?.('aria-label')||''))))
+        || scopeButtons.find((el) => /primary|confirm|submit/i.test((el.className||'') + ' ' + (el.getAttribute?.('data-db-analytics-name')||'')))
         || (scopeButtons.length === 1 ? scopeButtons[0] : null);
       if (primary) { clickEl(primary); return { ok: true, text: (textOf(primary) || primary.getAttribute?.('aria-label') || '').slice(0, 60), via: 'dialog-primary' }; }
     }
@@ -307,7 +324,7 @@ const CLICK_EMAIL_VERIFIED_DONE = `() => {
   return {
     ok: false,
     reason: 'done-not-found',
-    seen: all.slice(0, 20).map((el) => textOf(el) || (el.getAttribute('aria-label')||'') || (el.getAttribute('data-testid')||'')).map((t) => norm(t).slice(0, 40)).filter(Boolean),
+    seen: all.slice(0, 20).map((el) => textOf(el) || (el.getAttribute?.('aria-label')||'') || (el.getAttribute?.('data-testid')||'') || (el.value||'')).map((t) => norm(t).slice(0, 40)).filter(Boolean),
     hasVerifiedText: /email verified/.test(body),
   };
 }`;
