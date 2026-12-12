@@ -303,7 +303,12 @@ const FILL_OTP = `(code) => {
 
 const CLICK_LINK_PHONE = `() => {
   ${DOC_HELPERS}
-  const direct = queryAllDocs('[data-cy="link-button-phone"], [data-element-name="link-phone-number-button"]').find(visible);
+  // Click this exact control directly. Programmatic click does not depend on the
+  // passkey modal's backdrop or hit testing, which can cover the button visually.
+  const direct = queryAllDocs('button[data-element-name="link-phone-number-button"][data-cy="link-button-phone"]')
+    .find((el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true')
+    || queryAllDocs('[data-cy="link-button-phone"], [data-element-name="link-phone-number-button"]')
+      .find((el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true');
   if (direct) { direct.click(); return { ok: true, text: ((direct.textContent||'').trim().slice(0,40)) }; }
   const els = queryAllDocs('button, a, [role="button"]').filter(visible);
   const btn = els.find((el) => {
@@ -509,46 +514,18 @@ async function waitForSpecificStage(view: ServiceView, wanted: Stage, stop: () =
   throw new Error(`Agoda: timed out waiting for ${wanted} form (current stage: ${finalStage}, url: ${view.url()})`);
 }
 
-async function ensureProfile(view: ServiceView, stop: () => boolean, proxyEnabled: boolean, log: (m: string, data?: unknown) => Promise<void>) {
-  const isProfileUrl = () => /agoda\.com\/account\/profile\.html/i.test(view.url());
-
-  const waitForProfileUrl = async (timeoutMs: number) => {
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      if (stop()) throw new Error('Stopped');
-      if (isProfileUrl()) {
-        // Give the page a moment to render profile controls, but URL match is the primary success signal.
-        await waitForAgodaReady(view, 'profile', stop, 15_000, proxyEnabled).catch(() => undefined);
-        if (isProfileUrl()) return;
-      }
-      await sleep(500);
-    }
-    throw new Error(`Agoda: profile URL not ready (${view.url()})`);
-  };
-
-  if (isProfileUrl()) {
-    await waitForAgodaReady(view, 'profile', stop, 30_000, proxyEnabled).catch(() => undefined);
-    if (isProfileUrl()) return;
-  }
-
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    if (stop()) throw new Error('Stopped');
-    await log(`opening profile page (${attempt}/2): ${PROFILE_URL}`, { from: view.url() });
-    await view.goto(PROFILE_URL).catch((err) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      // Navigation errors can be transient during SPA redirects; we'll re-check URL below.
-      return msg;
+async function openProfilePage(view: ServiceView, stop: () => boolean, log: (m: string, data?: unknown) => Promise<void>) {
+  if (stop()) throw new Error('Stopped');
+  await log(`opening profile page: ${PROFILE_URL}`, { from: view.url() });
+  try {
+    await view.goto(PROFILE_URL);
+  } catch (err) {
+    // Agoda may change the live URL while loading its profile popup; continue to
+    // the phone-link button polling instead of requiring a specific final URL.
+    await log('Agoda: profile navigation returned an error; checking for Link phone number', {
+      error: err instanceof Error ? err.message : String(err),
+      url: view.url(),
     });
-    try {
-      await waitForProfileUrl(90_000);
-      return;
-    } catch (err) {
-      if (stop()) throw err;
-      const msg = err instanceof Error ? err.message : String(err);
-      await log(`Agoda: profile navigation attempt ${attempt} did not settle`, { error: msg, url: view.url() });
-      if (attempt === 2) throw err;
-      await sleep(1500);
-    }
   }
 }
 
@@ -799,9 +776,9 @@ export const agodaService: AutomationService = {
         break;
       }
     }
-    await ensureProfile(view, stop, proxyEnabled, log);
+    await openProfilePage(view, stop, log);
     if (stop()) throw new Error('Stopped');
-    await log('Agoda profile page ready');
+    await log('Agoda: checking for Link phone number button', { url: view.url() });
 
     const waitAndClickLinkPhone = async (label: string) => {
       const deadline = Date.now() + 45_000;
