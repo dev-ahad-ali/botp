@@ -377,7 +377,17 @@ const CLICK_ADD_CONTACT_PHONE = `() => {
 
 const FILL_PHONE_CODE = `(code) => {
   ${DOC_HELPERS}
-  const input = byTestId('code-puncher-input') || q('input[autocomplete="one-time-code"], input[aria-label*="code" i]')[0];
+  // Stripe's segmented code widgets keep their real input nearly transparent
+  // (and some versions use aria-label="Verification code" without a test id).
+  // Do not use q() here: it filters by opacity and hides this usable input.
+  const candidates = Array.from(document.querySelectorAll('[data-testid="code-puncher-input"], input[autocomplete="one-time-code"], input[aria-label*="code" i]'));
+  const input = candidates.find((el) => {
+    const style = window.getComputedStyle?.(el);
+    const rect = el.getBoundingClientRect?.();
+    return !!rect && rect.width > 0 && rect.height > 0
+      && (!style || (style.display !== 'none' && style.visibility !== 'hidden'))
+      && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+  });
   if (!input) return { ok: false, reason: 'code-input-not-found' };
   const digits = String(code).replace(/\D/g, '').slice(0, 6);
   if (digits.length < 6) return { ok: false, reason: 'invalid-code' };
@@ -414,11 +424,27 @@ const SUBMIT_PHONE_FORM = `() => {
 
 const CLICK_BACK_FROM_CODE = `() => {
   ${DOC_HELPERS}
-  const btn = byTestId('enter_phone_code_back_button')
-    || q('[data-db-analytics-name="enter_phone_code_back_button"]')[0]
+  const exact = document.querySelector('[data-db-analytics-name="enter_phone_code_back_button"]');
+  const spanButton = Array.from(document.querySelectorAll('span')).find((el) => /^back$/i.test(textOf(el)))?.closest('button, [role="button"], a');
+  const btn = exact || spanButton
     || buttons().find((el) => /^back$/i.test(textOf(el)) || /back/i.test(el.getAttribute('data-db-analytics-name')||''));
   if (!btn) return { ok: false, reason: 'back-not-found' };
-  clickEl(btn);
+  btn.scrollIntoView?.({ block: 'center' });
+  try { btn.focus?.(); } catch {}
+  try { btn.click?.(); } catch {}
+  return { ok: true, text: textOf(btn).slice(0, 40), exact: btn === exact };
+}`;
+
+const CLOSE_PHONE_MODAL = `() => {
+  ${DOC_HELPERS}
+  const dialog = q('[role="dialog"], [class*="Dialog"], [class*="Modal"], [aria-modal="true"]')[0];
+  if (!dialog) return { ok: false, reason: 'phone-modal-not-found' };
+  const btns = Array.from(dialog.querySelectorAll('button, [role="button"], a')).filter(visible);
+  const close = btns.find((el) => /^(close|cancel)$/i.test(textOf(el))
+    || /close|dismiss/i.test((el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('data-testid') || ''))
+    || el.getAttribute('data-db-analytics-name') === 'close_button');
+  if (!close) return { ok: false, reason: 'phone-modal-close-not-found' };
+  clickEl(close);
   return { ok: true };
 }`;
 
@@ -428,6 +454,12 @@ const HAS_CONTACT_PHONE_VALUE = `() => {
   const hasAdd = /add contact phone number/i.test(body);
   const hasPhone = /\+\d[\d\s().-]{6,}/.test(body);
   return { hasAdd, hasPhone };
+}`;
+
+const HAS_TOO_MANY_ATTEMPTS = `() => {
+  const alerts = Array.from(document.querySelectorAll('[role="alert"]'));
+  return alerts.some((alert) => (alert.innerText || alert.textContent || '').trim()
+    === 'Too many attempts. Please try again later.');
 }`;
 
 async function waitForAnyStage(view: ServiceView, stages: Stage[], stop: () => boolean, timeoutMs = 60_000): Promise<Stage> {
@@ -642,86 +674,107 @@ export const stripeService: AutomationService = {
       await log('stripe: phone form opened without code step');
     }
 
-    // Form-9/10 loop: submit number, wait 3s, back, repeat with next number.
-    const maxRounds = 3;
-    for (let i = 0; i < maxRounds; i++) {
+    // Each attempt uses a fresh number. After two attempts, close/reopen the
+    // modal for two more fresh numbers before restarting the sequence.
+    const maxAttempts = 4;
+    let currentNumber = ctx.number;
+    const getFreshNumber = async () => {
+      const fetchRetries = 5;
+      for (let attempt = 1; attempt <= fetchRetries; attempt++) {
+        if (stop()) throw new Error('Stopped');
+        try {
+          return await ctx.getNextNumber();
+        } catch (err) {
+          if (stop()) throw new Error('Stopped');
+          const message = err instanceof Error ? err.message : String(err);
+          if (attempt === fetchRetries) throw err;
+          const delayMs = Math.min(10_000, attempt * 2_000);
+          await log(`stripe: fetching next phone number failed (${attempt}/${fetchRetries}); retrying in ${delayMs / 1000}s`, { error: message });
+          await sleep(delayMs);
+        }
+      }
+      throw new Error('Stripe: unable to fetch another phone number');
+    };
+    for (let i = 0; i < maxAttempts; i++) {
       if (stop()) throw new Error('Stopped');
       stage = await readStage(view);
-      if (stage !== 'phone_form') {
-        // try to get back to phone form
-        if (stage === 'phone_code') {
-          await view.evaluate(CLICK_BACK_FROM_CODE).catch(() => null);
-          await waitForAnyStage(view, ['phone_form', 'personal'], stop, 30_000).catch(() => undefined);
-          stage = await readStage(view);
-        }
-        if (stage === 'personal') {
-          const addAgain = await view.evaluate<{ ok: boolean }>(CLICK_ADD_CONTACT_PHONE);
-          if (addAgain.ok) await waitForAnyStage(view, ['phone_form', 'phone_code'], stop, 30_000).catch(() => undefined);
-          stage = await readStage(view);
-          if (stage === 'phone_code') {
-            const codeMsg = await tempMail.waitForStripeCode(180_000);
-            const code = (codeMsg.code || '').replace(/\D/g, '').slice(0, 6);
-            if (code.length === 6 && !/^(\d)\1{5}$/.test(code)) await view.evaluate(FILL_PHONE_CODE, code);
-            await waitForAnyStage(view, ['phone_form'], stop, 60_000).catch(() => undefined);
-            stage = await readStage(view);
-          }
-        }
-      }
+      if (stage !== 'phone_form') throw new Error(`Stripe: phone form unavailable for attempt ${i + 1} (stage: ${stage})`);
 
-      if ((await readStage(view)) !== 'phone_form') {
-        await log(`stripe: phone form not available for round ${i + 1}, stopping loop`, { stage: await readStage(view) });
-        break;
-      }
-
-      const number = i === 0 ? ctx.number : await ctx.getNextNumber();
+      const number = currentNumber;
       if (stop()) throw new Error('Stopped');
       const full = number.full.startsWith('+') ? number.full : `+${number.full.replace(/\D/g, '')}`;
-      await log(`stripe: submitting phone number (${i + 1}/${maxRounds})`, { full, country: number.country, countryCode: number.countryCode });
-      await maybePause('before_phone_fill');
-      const filledPhone = await view.evaluate<{ ok: boolean; reason?: string }>(FILL_PHONE_NUMBER, { fullNumber: full });
-      if (!filledPhone.ok) throw new Error(`Stripe: phone input not found (${filledPhone.reason || 'unknown'})`);
-      await maybePause('before_phone_submit');
-      const sub = await view.evaluate<{ ok: boolean; reason?: string; text?: string }>(SUBMIT_PHONE_FORM);
-      if (!sub.ok) {
-        await log(`stripe: phone submit failed (${sub.reason || 'unknown'})`, { text: sub.text || '' });
-        // try once more after a short pause
-        await sleep(1000);
-        const sub2 = await view.evaluate<{ ok: boolean; reason?: string; text?: string }>(SUBMIT_PHONE_FORM);
-        if (!sub2.ok) throw new Error(`Stripe: phone submit failed (${sub2.reason || sub.reason || 'unknown'})`);
-      }
-      await log('stripe: phone submitted');
-      await waitForAnyStage(view, ['phone_code', 'personal', 'settings'], stop, 60_000).catch(() => undefined);
-      await maybePause('after_phone_submit');
+      await log(`stripe: submitting fresh phone number (attempt ${i + 1}/${maxAttempts})`, { full, country: number.country, countryCode: number.countryCode });
 
-      // wait 3s then go back and try another number (as requested)
-      await sleep(Math.max(0, waitMs('after_phone_submit_wait')));
-      if (stop()) throw new Error('Stopped');
-      const afterStage = await readStage(view);
-      if (afterStage === 'phone_code' || /settings\/user|personal/i.test(view.url()) || afterStage === 'personal') {
-        // click back if on code screen, else reopen add phone flow
-        if (afterStage === 'phone_code') {
-          const back = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_BACK_FROM_CODE);
-          await log(back.ok ? 'stripe: went back from phone code screen' : `stripe: back not clicked (${back.reason || 'unknown'})`);
-          await waitForAnyStage(view, ['phone_form', 'personal'], stop, 30_000).catch(() => undefined);
-        } else {
-          // form likely closed after submit; reopen for next round
-          const addAgain = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_ADD_CONTACT_PHONE);
-          if (addAgain.ok) {
-            await waitForAnyStage(view, ['phone_form', 'phone_code'], stop, 30_000).catch(() => undefined);
-            const st2 = await readStage(view);
-            if (st2 === 'phone_code') {
-              const codeMsg = await tempMail.waitForStripeCode(180_000);
-              const code = (codeMsg.code || '').replace(/\D/g, '').slice(0, 6);
-              if (code.length === 6) await view.evaluate(FILL_PHONE_CODE, code);
-              await waitForAnyStage(view, ['phone_form'], stop, 60_000).catch(() => undefined);
-            }
-          }
+      const submitPhone = async (attempt: number) => {
+        const current = await readStage(view);
+        if (current !== 'phone_form') throw new Error(`Stripe: phone form unavailable for attempt ${attempt} (stage: ${current})`);
+        await maybePause('before_phone_fill');
+        const filled = await view.evaluate<{ ok: boolean; reason?: string }>(FILL_PHONE_NUMBER, { fullNumber: full });
+        if (!filled.ok) throw new Error(`Stripe: phone input not found (${filled.reason || 'unknown'})`);
+        await maybePause('before_phone_submit');
+        const submitted = await view.evaluate<{ ok: boolean; reason?: string; text?: string }>(SUBMIT_PHONE_FORM);
+        if (!submitted.ok) throw new Error(`Stripe: phone submit failed (${submitted.reason || 'unknown'})`);
+        await log(`stripe: phone submitted (attempt ${attempt}/4)`);
+        await sleep(2_000);
+        if (stop()) throw new Error('Stopped');
+        if (await view.evaluate<boolean>(HAS_TOO_MANY_ATTEMPTS).catch(() => false)) {
+          await log('stripe: exact rate limit alert detected 2s after phone submission; restarting this round');
+          throw new Error('Stripe: Too many attempts. Please try again later.');
+        }
+        await waitForAnyStage(view, ['phone_code', 'personal', 'settings'], stop, 60_000).catch(() => undefined);
+        await maybePause('after_phone_submit');
+        await sleep(Math.max(0, waitMs('after_phone_submit_wait')));
+        if (stop()) throw new Error('Stopped');
+        if (await view.evaluate<boolean>(HAS_TOO_MANY_ATTEMPTS).catch(() => false)) {
+          await log('stripe: rate limit alert detected after phone submission; restarting this round');
+          throw new Error('Stripe: Too many attempts. Please try again later.');
+        }
+      };
+
+      const backToPhoneForm = async () => {
+        // Stage detection can lag or misclassify Stripe's code screen. Look
+        // for and click its stable analytics selector directly first.
+        let back: { ok: boolean; reason?: string; text?: string; exact?: boolean } = { ok: false };
+        const deadline = Date.now() + 10_000;
+        while (!stop() && Date.now() < deadline) {
+          back = await view.evaluate<{ ok: boolean; reason?: string; text?: string; exact?: boolean }>(CLICK_BACK_FROM_CODE);
+          if (back.ok) break;
+          await sleep(300);
+        }
+        if (back.ok) {
+          await log('stripe: clicked Back after phone submission', { text: back.text || '', exactSelector: !!back.exact });
+          await waitForAnyStage(view, ['phone_form'], stop, 30_000);
+          return;
+        }
+        const current = await readStage(view);
+        if (current === 'personal') {
+          const add = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_ADD_CONTACT_PHONE);
+          if (!add.ok) throw new Error(`Stripe: could not reopen phone modal (${add.reason || 'unknown'})`);
+          await waitForAnyStage(view, ['phone_form'], stop, 30_000);
+          return;
+        }
+        throw new Error(`Stripe: cannot return to phone form from ${current}`);
+      };
+
+      await submitPhone(i + 1);
+      // Always use Back on the code screen after a number submission. For
+      // attempts 2 and 4, close the phone modal only after Back returns to the
+      // number form.
+      await backToPhoneForm();
+      if (i === 1 || i === 3) {
+        const close = await view.evaluate<{ ok: boolean; reason?: string }>(CLOSE_PHONE_MODAL);
+        if (!close.ok) throw new Error(`Stripe: could not close phone modal (${close.reason || 'unknown'})`);
+        await waitForAnyStage(view, ['personal'], stop, 30_000);
+        if (i === 1) {
+          const reopen = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_ADD_CONTACT_PHONE);
+          if (!reopen.ok) throw new Error(`Stripe: could not reopen phone modal (${reopen.reason || 'unknown'})`);
+          await waitForAnyStage(view, ['phone_form'], stop, 30_000);
         }
       }
 
-      // On last loop we already did the back/reopen attempt; service will reset via engine.
-      if (i < maxRounds - 1) {
+      if (i < maxAttempts - 1) {
         await maybePause('before_next_phone_round');
+        currentNumber = await getFreshNumber();
       }
     }
 

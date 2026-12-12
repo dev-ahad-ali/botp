@@ -11,6 +11,8 @@ let startUrl = '';
 let sessionId = 0;
 let loadFailures = 0;
 const MAX_AUTO_RELOADS = 2;
+const DESKTOP_LAYOUT_WIDTH = 1280;
+const MIN_DESKTOP_ZOOM = 0.25;
 
 export function setMainWindow(window: BrowserWindow) {
   win = window;
@@ -28,6 +30,17 @@ export function updateBounds() {
   if (!view || !win) return;
   const [width, height] = win.getContentSize();
   view.setBounds({ x: 0, y: top, width, height: Math.max(height - top, 0) });
+  applyDesktopLayout(width);
+}
+
+function applyDesktopLayout(availableWidth: number) {
+  if (!view || view.webContents.isDestroyed() || availableWidth <= 0) return;
+  // Zoom out when the embedded pane is narrow so the page keeps a desktop-sized
+  // CSS viewport instead of switching to a mobile responsive layout.
+  const factor = Math.max(MIN_DESKTOP_ZOOM, Math.min(1, availableWidth / DESKTOP_LAYOUT_WIDTH));
+  if (Math.abs(view.webContents.getZoomFactor() - factor) > 0.01) {
+    view.webContents.setZoomFactor(factor);
+  }
 }
 
 async function ensureView() {
@@ -35,6 +48,7 @@ async function ensureView() {
     // A fresh in-memory partition per reset behaves like a brand-new browser profile.
     view = new WebContentsView({ webPreferences: { sandbox: true, partition: `automation-browser-${sessionId}` } });
     registerBrowserWebContents(view.webContents);
+    if (win) updateBounds();
     const track = (_e: Electron.Event, url: string) => {
       siteUrl = url;
       win?.webContents.send('serviceSite:url', url);

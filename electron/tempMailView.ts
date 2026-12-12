@@ -351,9 +351,20 @@ const FIND_STRIPE_MESSAGE = `(arg) => {
 }`;
 
 const READ_STRIPE_CODE = `(arg) => {
-  const norm = (v) => (v || '').replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim();
-  const isPlausible = (digits) => digits.length === 6 && !/^(\\d)\\1{5}$/.test(digits);
+  const DASHES = /[\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212]/g;
+  const INVISIBLE = /[\\u00ad\\u200b\\u200c\\u200d\\u2060\\ufeff]/g;
+  const norm = (v) => (v || '')
+    .replace(/\\u00a0/g, ' ')
+    .replace(DASHES, '-')
+    .replace(INVISIBLE, '')
+    .replace(/\\s+/g, ' ')
+    .trim();
+  const isPlausible = (digits) => /^\\d{6}$/.test(digits) && !/^(\\d)\\1{5}$/.test(digits);
   const format = (digits) => digits.slice(0, 3) + '-' + digits.slice(3, 6);
+  const fromDigits = (raw) => {
+    const digits = (raw || '').replace(/\\D/g, '');
+    return isPlausible(digits) ? format(digits) : '';
+  };
 
   const collectDocs = () => {
     const docs = [document];
@@ -386,96 +397,88 @@ const READ_STRIPE_CODE = `(arg) => {
     }
   }
 
-  const onMessagePage = /\\/view\\//.test(location.pathname || '') || contentScopes.length > 0;
+  const onMessagePage = /\\/(?:view|message)\\//.test(location.pathname || '') || contentScopes.length > 0;
 
   // Most precise: find a standalone code element inside the opened message content.
-  // Stripe temp-mail code is commonly rendered as a big bold span/td with "098-466".
+  // Stripe renders the code as a big bold <td><span>096-486</span></td>.
   const extractFromElements = (root) => {
     const els = Array.from(root.querySelectorAll('td, span, p, div, strong, b, font, h1, h2, h3, h4, h5'));
     for (const el of els) {
       const t = norm(el.textContent || '');
-      if (!t) continue;
-      const exact = t.match(/^(\\d{3}-\\d{3})$/) || t.match(/^(\\d{6})$/);
+      if (!t || t.length > 12) continue;
+      const exact = t.match(/^(\\d{3})[\\s-]*(\\d{3})$/);
       if (exact) {
-        const digits = (exact[1] || '').replace(/\\D/g, '');
-        if (isPlausible(digits)) return format(digits);
+        const code = fromDigits(exact[1] + exact[2]);
+        if (code) return code;
       }
     }
     return '';
   };
 
+  // Any dashed code in a block of text ("098-466", "098 466", unicode dashes, soft hyphens).
+  const dashedFromText = (text) => {
+    const t = norm(text);
+    const re = /(?<!\\d)(\\d{3})\\s*-\\s*(\\d{3})(?!\\d)/g;
+    let m;
+    while ((m = re.exec(t))) {
+      const code = fromDigits(m[1] + m[2]);
+      if (code) return code;
+    }
+    return '';
+  };
+
+  // Six digits sitting near the words "verification code".
+  const nearFromText = (text) => {
+    const t = norm(text);
+    const m = t.match(/verification code[^0-9]{0,160}(\\d{3})[\\s-]*(\\d{3})(?!\\d)/i)
+      || t.match(/verification code[^0-9]{0,160}(\\d{6})(?!\\d)/i);
+    return m ? fromDigits(m[1] + (m[2] || '')) : '';
+  };
+
+  const readScope = (scope) => {
+    if (!scope) return '';
+    const exact = extractFromElements(scope);
+    if (exact) return exact;
+    const texts = [scope.innerText, scope.textContent].map(norm).filter(Boolean);
+    // Also scan a tag-stripped copy of the HTML in case the body is shown as source text.
+    try {
+      texts.push(norm((scope.innerHTML || '').replace(/<[^>]*>/g, ' ')));
+    } catch {}
+    for (const text of texts) {
+      const dashed = dashedFromText(text);
+      if (dashed) return dashed;
+      const near = nearFromText(text);
+      if (near) return near;
+    }
+    return '';
+  };
+
+  // When a message is open, trust only the opened message content.
   if (onMessagePage) {
     for (const scope of contentScopes) {
-      const code = extractFromElements(scope);
+      const code = readScope(scope);
+      if (code) return code;
+    }
+    const subject = norm((() => {
+      for (const doc of docs) {
+        const el = doc.querySelector('.user-data-subject h4, .user-data-subject, [class*="subject"]');
+        const t = norm(el?.textContent || '');
+        if (t) return t;
+      }
+      return '';
+    })());
+    if (subject) {
+      const code = dashedFromText(subject) || nearFromText(subject);
+      if (code) return code;
+    }
+    for (const doc of docs) {
+      const code = readScope(doc.body);
       if (code) return code;
     }
   }
 
-  const subject = norm((() => {
-    for (const doc of docs) {
-      const el = doc.querySelector('.user-data-subject h4, .user-data-subject, [class*="subject"]');
-      const t = norm(el?.textContent || '');
-      if (t) return t;
-    }
-    return '';
-  })());
-
-  const scopeTexts = [];
-  const seen = new Set();
-  for (const el of contentScopes) {
-    const t = norm(el.innerText || el.textContent || '');
-    if (!t || seen.has(t)) continue;
-    seen.add(t);
-    scopeTexts.push(t);
-  }
-  // Include body text as a fallback source only when opened (helps if structure differs).
-  if (onMessagePage) {
-    for (const doc of docs) {
-      const t = norm(doc.body?.innerText || doc.body?.textContent || '');
-      if (t && !seen.has(t)) { seen.add(t); scopeTexts.push(t); }
-    }
-  }
-
-  // When a message is opened, trust only opened message content (not inbox row preview/haystack).
-  const sources = onMessagePage
-    ? [subject, ...scopeTexts].filter(Boolean)
-    : [norm(arg?.preview || ''), norm(arg?.haystack || ''), subject, ...scopeTexts].filter(Boolean);
-
-  const pick = (text) => {
-    if (!text) return '';
-    // Explicit Stripe format: 098-466
-    const dashed = text.match(/\\b(\\d{3}-\\d{3})\\b/);
-    if (dashed) {
-      const digits = dashed[1].replace(/\\D/g, '');
-      if (isPlausible(digits)) return format(digits);
-    }
-    // 6 digits near "verification code"
-    const near = text.match(/verification code[^0-9]{0,120}(\\d{3}[\\s-]?\\d{3})\\b/i)
-      || text.match(/verification code[^0-9]{0,120}(\\d{6})\\b/i);
-    if (near) {
-      const digits = (near[1] || '').replace(/\\D/g, '').slice(0, 6);
-      if (isPlausible(digits)) return format(digits);
-    }
-    return '';
-  };
-
-  for (const text of sources) {
-    const code = pick(text);
-    if (code) return code;
-  }
-
-  // Last resort on opened message page only: standalone 6-digit token from message content.
-  if (onMessagePage) {
-    for (const text of scopeTexts) {
-      const re = /(?<!\\d)(\\d{6})(?!\\d)/g;
-      let m;
-      while ((m = re.exec(text))) {
-        const digits = m[1];
-        if (isPlausible(digits)) return format(digits);
-      }
-    }
-  }
-  return '';
+  // Not on the message page: only trust the inbox row preview (strict dashed format).
+  return dashedFromText(arg && arg.preview) || '';
 }`;
 
 const READ_STRIPE_VERIFY_LINK = `() => {
@@ -571,16 +574,25 @@ export function findOtp(text: string) {
 }
 
 export function findStripeCode(text: string) {
-  const normalized = (text || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
-  const isPlausible = (digits: string) => digits.length === 6 && !/^(\d)\1{5}$/.test(digits);
+  const normalized = (text || '')
+    .replace(/\u00a0/g, ' ')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const isPlausible = (digits: string) => /^\d{6}$/.test(digits) && !/^(\d)\1{5}$/.test(digits);
 
-  const dashed = normalized.match(/\b(\d{3}-\d{3})\b/)?.[1];
-  if (dashed && isPlausible(dashed.replace(/\D/g, ''))) return dashed;
+  // Explicit Stripe format: 098-466 (also tolerates unicode dashes and spaces).
+  const dashed = /(?<!\d)(\d{3})\s*-\s*(\d{3})(?!\d)/.exec(normalized);
+  if (dashed) {
+    const digits = dashed[1] + dashed[2];
+    if (isPlausible(digits)) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
+  }
 
-  const near = normalized.match(/verification code[^0-9]{0,80}(\d{3}[\s-]?\d{3})\b/i)?.[1]
-    ?? normalized.match(/verification code[^0-9]{0,80}(\d{6})\b/i)?.[1];
+  const near = normalized.match(/verification code[^0-9]{0,160}(\d{3})[\s-]*(\d{3})(?!\d)/i)
+    ?? normalized.match(/verification code[^0-9]{0,160}(\d{6})(?!\d)/i);
   if (near) {
-    const digits = near.replace(/\D/g, '').slice(0, 6);
+    const digits = (near[1] + (near[2] || '')).replace(/\D/g, '').slice(0, 6);
     if (isPlausible(digits)) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
   }
 
