@@ -5,6 +5,7 @@ const api: Api = {
   config: {
     get: () => ipcRenderer.invoke('config:get'),
     set: (key, value) => ipcRenderer.invoke('config:set', key, value),
+    setMany: (values) => ipcRenderer.invoke('config:setMany', values),
   },
   providers: {
     list: () => ipcRenderer.invoke('providers:list'),
@@ -66,6 +67,7 @@ const api: Api = {
   automation: {
     start: () => ipcRenderer.invoke('automation:start'),
     stop: () => ipcRenderer.invoke('automation:stop'),
+    status: () => ipcRenderer.invoke('automation:status'),
     onEvent: (cb) => {
       const listener = (_e: unknown, evt: Parameters<typeof cb>[0]) => cb(evt);
       ipcRenderer.on('automation:event', listener);
@@ -89,6 +91,18 @@ const api: Api = {
       const listener = (_e: unknown, url: string) => cb(url);
       ipcRenderer.on('freeBrowser:url', listener);
       return () => ipcRenderer.removeListener('freeBrowser:url', listener);
+    },
+  },
+  nordVpn: {
+    status: () => ipcRenderer.invoke('nordVpn:status'),
+    countries: () => ipcRenderer.invoke('nordVpn:countries'),
+    openApp: () => ipcRenderer.invoke('nordVpn:openApp'),
+    connect: (countryCode) => ipcRenderer.invoke('nordVpn:connect', countryCode),
+    disconnect: () => ipcRenderer.invoke('nordVpn:disconnect'),
+    onStatus: (cb) => {
+      const listener = (_e: unknown, status: Parameters<typeof cb>[0]) => cb(status);
+      ipcRenderer.on('nordVpn:event', listener);
+      return () => ipcRenderer.removeListener('nordVpn:event', listener);
     },
   },
 };

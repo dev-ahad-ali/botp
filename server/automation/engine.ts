@@ -91,7 +91,7 @@ const isProxyEnabled = (cfg: Record<string, string>, serviceKey?: string) => {
   return isEnvEnabled(cfg, serviceKey);
 };
 
-export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
+export async function startAutomation(onEvent: (e: AutomationEvent) => void, hooks?: { onSuccessfulRound?: () => Promise<void> }) {
   if (running) return;
   running = true;
   shouldStop = false;
@@ -439,6 +439,14 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void) {
               emit({ type: 'stage', stage: 'done' });
               roundOk = true;
               roundsSinceReset++;
+              if (completed === 'success') {
+                try {
+                  await hooks?.onSuccessfulRound?.();
+                } catch (err) {
+                  const message = err instanceof Error ? err.message : String(err);
+                  await log(`VPN rotation failed: ${message}`);
+                }
+              }
               const isLastRound = round === serviceBatchSize - 1;
               const shouldMidReset = !isLastRound && resetEvery > 0 && roundsSinceReset >= resetEvery;
               if (!shouldStop && shouldMidReset) {

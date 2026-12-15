@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Card, Field, Input, Select } from "../components/ui";
 import { countryFromPrefix } from "../lib/countries";
 import { api, type Provider, type Range, type Service } from "../lib/ipc";
@@ -17,6 +17,10 @@ export default function ConfigTab({ onOpenSite }: Props) {
     const [activeRangeService, setActiveRangeService] = useState("");
     const [showSelectedOnly, setShowSelectedOnly] = useState(false);
     const [message, setMessage] = useState("");
+    const dirty = useRef(false);
+    const loadedSignature = useRef("");
+
+    const signature = (config: Record<string, string>) => JSON.stringify(Object.entries(config).sort(([a], [b]) => a.localeCompare(b)));
 
     const load = async () => {
         const [config, p, r, s] = await Promise.all([
@@ -25,6 +29,8 @@ export default function ConfigTab({ onOpenSite }: Props) {
             api.ranges.list(),
             api.services.list(),
         ]);
+        loadedSignature.current = signature(config);
+        dirty.current = false;
         setDraft(config);
         setProviders(p.filter((x) => x.url));
         setRanges(r.filter((x) => x.enabled));
@@ -43,7 +49,27 @@ export default function ConfigTab({ onOpenSite }: Props) {
         void load().catch((e) => setMessage(String(e)));
     }, []);
 
-    const set = (key: string, value: string) => setDraft((d) => ({ ...d, [key]: value }));
+    useEffect(() => {
+        const timer = setInterval(() => {
+            void Promise.all([api.providers.list(), api.ranges.list(), api.services.list()]).then(([p, r, s]) => {
+                setProviders(p.filter((item) => item.url));
+                setRanges(r.filter((item) => item.enabled));
+                setServices(s);
+            }).catch(() => undefined);
+            if (!dirty.current) {
+                void api.config.get().then((config) => {
+                    const nextSignature = signature(config);
+                    if (nextSignature !== loadedSignature.current) void load().catch(() => undefined);
+                }).catch(() => undefined);
+            }
+        }, 2000);
+        return () => clearInterval(timer);
+    }, []);
+
+    const set = (key: string, value: string) => {
+        dirty.current = true;
+        setDraft((d) => ({ ...d, [key]: value }));
+    };
     const isOn = (key: string) =>
         ["1", "true", "yes", "on"].includes((draft[key] ?? "").trim().toLowerCase());
     const setOn = (key: string, enabled: boolean) => set(key, enabled ? "1" : "0");
@@ -195,9 +221,9 @@ export default function ConfigTab({ onOpenSite }: Props) {
                 toSave[serviceRoundsKey(key)] = (toSave[serviceRoundsKey(key)] ?? "5").trim() || "5";
                 toSave[serviceResetEveryKey(key)] = (toSave[serviceResetEveryKey(key)] ?? "0").trim() || "0";
             }
-            await Promise.all(
-                Object.entries(toSave).map(([key, value]) => api.config.set(key, value)),
-            );
+            await api.config.setMany(toSave);
+            loadedSignature.current = signature(toSave);
+            dirty.current = false;
             setDraft(toSave);
             setMessage("Settings saved");
         } catch (e) {
@@ -213,11 +239,12 @@ export default function ConfigTab({ onOpenSite }: Props) {
         }
         try {
             const idsToSave = tempMailIds.length ? tempMailIds : [id];
-            await api.config.set("selected_tempmail_ids", idsToSave.join(","));
-            await api.config.set("selected_tempmail_id", String(id));
+            await api.config.setMany({ selected_tempmail_ids: idsToSave.join(","), selected_tempmail_id: String(id) });
             await api.providers.setEnabled(id, true);
-            set("selected_tempmail_ids", idsToSave.join(","));
-            set("selected_tempmail_id", String(id));
+            const config = await api.config.get();
+            loadedSignature.current = signature(config);
+            dirty.current = false;
+            setDraft(config);
             setMessage("Opening temp-mail site inside the app");
             onOpenSite?.();
         } catch (e) {

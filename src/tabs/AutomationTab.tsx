@@ -48,12 +48,14 @@ export default function AutomationTab() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={() => void api.automation.start()} disabled={running}>Start</Button>
-        <Button variant="destructive" onClick={() => void api.automation.stop()} disabled={!running}>Stop</Button>
+        <Button onClick={() => void api.automation.start()} disabled={running}>Start all</Button>
+        <Button variant="destructive" onClick={() => void api.automation.stop()} disabled={!running}>Stop all</Button>
         <Badge tone={running ? 'green' : 'slate'}>{running ? 'running' : 'idle'}</Badge>
         <span className="text-sm text-muted-foreground">Attempt: {attempt}</span>
         <span className="ml-auto text-sm text-muted-foreground">Running with: {tempMail}</span>
       </div>
+
+      <p className="text-sm text-muted-foreground">Start and Stop apply to every open app instance. Instances launched during a run join it, and all instances use the same saved configuration.</p>
 
       <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
         <Card title="Current run">

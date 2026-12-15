@@ -37,11 +37,24 @@ export type AutomationEvent =
   | { type: 'run:done'; runId: number; status: 'success' | 'failed' | 'stopped'; error?: string }
   | { type: 'run:notify-failed'; runId: number; service: string; error: string }
   | TempMailEvent;
+export type NordVpnState = {
+  supported: boolean;
+  installed: boolean;
+  signedIn: boolean;
+  connected: boolean;
+  server?: string;
+  location?: string;
+  countryCode?: string;
+  message?: string;
+  output?: string;
+};
+export type NordCountry = { name: string; code: string };
 
 export type Api = {
   config: {
     get: () => Promise<Record<string, string>>;
     set: (key: string, value: string) => Promise<unknown>;
+    setMany: (values: Record<string, string>) => Promise<unknown>;
   };
   providers: {
     list: () => Promise<Provider[]>;
@@ -93,6 +106,7 @@ export type Api = {
   automation: {
     start: () => Promise<void>;
     stop: () => Promise<void>;
+    status: () => Promise<{ running: boolean; ownerPid?: number }>;
     onEvent: (cb: (e: AutomationEvent) => void) => () => void;
   };
   browser: {
@@ -109,6 +123,14 @@ export type Api = {
     forward: () => Promise<void>;
     reload: () => Promise<void>;
     onUrl: (cb: (url: string) => void) => () => void;
+  };
+  nordVpn: {
+    status: () => Promise<NordVpnState>;
+    countries: () => Promise<NordCountry[]>;
+    openApp: () => Promise<string>;
+    connect: (countryCode: string) => Promise<string>;
+    disconnect: () => Promise<string>;
+    onStatus: (cb: (status: NordVpnState) => void) => () => void;
   };
 };
 

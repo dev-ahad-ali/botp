@@ -3,7 +3,7 @@ import path from 'node:path';
 import { startAutomation, stopAutomation } from '../server/automation/engine';
 import { SERVICES } from '../server/automation/registry';
 import type { TempMailEvent } from '../server/automation/types';
-import { getConfig, setConfig } from '../server/config';
+import { getConfig, setConfig, setConfigMany } from '../server/config';
 import * as dbOps from '../server/dbOps';
 import { prisma } from '../server/db';
 import { getNumber } from '../server/numbers/client';
@@ -13,8 +13,23 @@ import { buildBrowserEnvironment } from '../server/automation/environment';
 import * as freeBrowser from './freeBrowserView';
 import * as serviceView from './serviceView';
 import * as tempView from './tempMailView';
+import * as nordVpn from './nordVpn';
+import {
+  getSharedAutomationState,
+  publishAutomationEvent,
+  requestGlobalAutomationStart,
+  requestGlobalAutomationStop,
+  startSharedAutomationSync,
+} from './sharedAutomation';
 
 let win: BrowserWindow | null = null;
+let automationStarting = false;
+let localAutomationRunning = false;
+let pendingAutomationGeneration: string | undefined;
+let activeAutomationGeneration: string | undefined;
+let stopSharedSync: (() => void) | undefined;
+let browserConfigSync: NodeJS.Timeout | undefined;
+let lastBrowserConfigSignature = '';
 
 async function selectedService() {
   const [cfg, services] = await Promise.all([getConfig(), dbOps.listServices()]);
@@ -36,6 +51,115 @@ async function selectedService() {
 }
 
 const emitTemp = (event: TempMailEvent) => win?.webContents.send('tempMail:event', event);
+
+const rotationEnabled = (cfg: Record<string, string>) => ['1', 'true', 'yes', 'on'].includes((cfg.vpn_rotation_enabled || '').trim().toLowerCase());
+const rotationCount = (cfg: Record<string, string>) => {
+  const parsed = Number(cfg.vpn_rotation_after || '1');
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 1;
+};
+const rotationCountries = (cfg: Record<string, string>) => nordVpn.normalizeCountryCodes(cfg.vpn_rotation_countries || '');
+const rotationMode = (cfg: Record<string, string>): 'cycle' | 'random' => cfg.vpn_rotation_mode === 'random' ? 'random' : 'cycle';
+
+function sendAutomationLog(message: string) {
+  const event = { type: 'log', runId: 0, message } as const;
+  win?.webContents.send('automation:event', event);
+  if (activeAutomationGeneration) void publishAutomationEvent(activeAutomationGeneration, event).catch((error) => console.error('[automation-sync] event publish failed', error));
+}
+
+function sendAutomationEvent(event: Parameters<typeof publishAutomationEvent>[1]) {
+  if (event.type === 'status') return;
+  win?.webContents.send('automation:event', event);
+  if (activeAutomationGeneration) void publishAutomationEvent(activeAutomationGeneration, event).catch((error) => console.error('[automation-sync] event publish failed', error));
+}
+
+const emitVpnStatus = (status: nordVpn.NordVpnState) => win?.webContents.send('nordVpn:event', status);
+async function pushVpnStatus() {
+  try { emitVpnStatus(await nordVpn.getNordVpnStatus()); } catch { /* status is best-effort */ }
+}
+
+async function prepareVpnForAutomation() {
+  const cfg = await getConfig();
+  if (!rotationEnabled(cfg)) return;
+  const configuredCountries = rotationCountries(cfg);
+  if (!configuredCountries.length) throw new Error('Enable NordVPN rotation only after selecting at least one country in the NordVPN tab.');
+  const available = new Set((await nordVpn.listNordCountries()).map((country) => country.code));
+  const countries = configuredCountries.filter((country) => available.has(country));
+  const unavailable = configuredCountries.filter((country) => !available.has(country));
+  if (!countries.length) throw new Error(`None of the selected NordVPN countries are available: ${configuredCountries.join(', ')}.`);
+  if (unavailable.length) sendAutomationLog(`NordVPN skipped unavailable selected countries: ${unavailable.join(', ')}.`);
+  const country = rotationMode(cfg) === 'random' ? countries[Math.floor(Math.random() * countries.length)] : countries[0];
+  const result = await nordVpn.ensureNordVpnConnected(country, countries);
+  if (result.switched) sendAutomationLog(`NordVPN switched ${result.from ? `${result.from} → ` : 'to '}${result.country}.`);
+  else sendAutomationLog(`NordVPN already connected to ${result.country}.`);
+  await pushVpnStatus();
+}
+
+async function rotateVpnAfterSuccessfulRound() {
+  const cfg = await getConfig();
+  const result = await nordVpn.rotateAfterSuccessfulRound({
+    enabled: rotationEnabled(cfg),
+    countries: rotationCountries(cfg),
+    every: rotationCount(cfg),
+    mode: rotationMode(cfg),
+  });
+  if (result.rotated) sendAutomationLog(`NordVPN rotated ${result.from ? `${result.from} → ` : 'to '}${result.country} after ${result.successes} successful round${result.successes === 1 ? '' : 's'}.`);
+  else if (result.reason === 'waiting') sendAutomationLog(`NordVPN: ${result.successes}/${result.every} successful rounds until the next country switch.`);
+  else if (result.reason === 'single-country') sendAutomationLog('NordVPN: only one country is selected, so there is nothing to rotate to.');
+  await pushVpnStatus();
+}
+
+async function syncBrowserSettingsAcrossInstances() {
+  const cfg = await getConfig();
+  const signature = JSON.stringify(Object.entries(cfg).filter(([key]) => key.startsWith('browser_')).sort(([a], [b]) => a.localeCompare(b)));
+  if (signature === lastBrowserConfigSignature) return;
+  lastBrowserConfigSignature = signature;
+  const { environment } = buildBrowserEnvironment(cfg, null);
+  await applyBrowserEnvironment(environment);
+}
+
+const notifyFailure = (title: string, body: string) => {
+  if (!Notification.isSupported()) return;
+  new Notification({ title, body: body.slice(0, 240) }).show();
+};
+
+function startLocalAutomation(generation: string) {
+  if (!win || activeAutomationGeneration === generation) return;
+  if (automationStarting || localAutomationRunning) {
+    pendingAutomationGeneration = generation;
+    return;
+  }
+  automationStarting = true;
+  activeAutomationGeneration = generation;
+  void (async () => {
+    try {
+      await prepareVpnForAutomation();
+      const sharedState = await getSharedAutomationState();
+      if (!sharedState.running || sharedState.generation !== generation) return;
+      automationStarting = false;
+      localAutomationRunning = true;
+      await startAutomation((event) => {
+        sendAutomationEvent(event);
+        if (event.type === 'run:notify-failed') notifyFailure('Automation failed', `${event.service}: ${event.error}`);
+        if (event.type === 'log' && event.runId === 0 && /^automation error:/i.test(event.message)) {
+          notifyFailure('Automation error', event.message.replace(/^automation error:\s*/i, ''));
+        }
+        if (event.type === 'temp:open' || event.type === 'temp:address' || event.type === 'temp:code') emitTemp(event);
+      }, { onSuccessfulRound: rotateVpnAfterSuccessfulRound });
+    } catch (error) {
+      sendAutomationLog(`Automation instance failed to start: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  })().finally(() => {
+    localAutomationRunning = false;
+    if (activeAutomationGeneration === generation) activeAutomationGeneration = undefined;
+    automationStarting = false;
+    void pushVpnStatus();
+    void getSharedAutomationState().then((state) => {
+      const nextGeneration = state.generation || pendingAutomationGeneration;
+      pendingAutomationGeneration = undefined;
+      if (state.running && nextGeneration && nextGeneration !== generation) startLocalAutomation(nextGeneration);
+    });
+  });
+}
 
 async function selectedProvider(id?: number) {
   await dbOps.listProviders();
@@ -77,12 +201,13 @@ function registerIpc() {
   ipcMain.handle('config:get', () => getConfig());
   ipcMain.handle('config:set', async (_e, key: string, value: string) => {
     const row = await setConfig(key, value);
-    if (key.startsWith('browser_')) {
-      const cfg = await getConfig();
-      const { environment } = buildBrowserEnvironment(cfg, null);
-      await applyBrowserEnvironment(environment).catch(() => undefined);
-    }
+    if (key.startsWith('browser_')) await syncBrowserSettingsAcrossInstances().catch(() => undefined);
     return row;
+  });
+  ipcMain.handle('config:setMany', async (_e, values: Record<string, string>) => {
+    const rows = await setConfigMany(values);
+    if (Object.keys(values).some((key) => key.startsWith('browser_'))) await syncBrowserSettingsAcrossInstances().catch(() => undefined);
+    return rows;
   });
 
   ipcMain.handle('providers:list', () => dbOps.listProviders());
@@ -154,31 +279,20 @@ function registerIpc() {
     return found;
   });
 
-  const notifyFailure = (title: string, body: string) => {
-    if (!Notification.isSupported()) return;
-    new Notification({ title, body: body.slice(0, 240) }).show();
-  };
-
-  ipcMain.handle('automation:start', () => {
-    if (!win) return;
-    let currentService = '';
-    void startAutomation((evt) => {
-      win?.webContents.send('automation:event', evt);
-      if (evt.type === 'run:start') currentService = evt.service;
-      if (evt.type === 'run:notify-failed') {
-        notifyFailure('Automation failed', `${evt.service}: ${evt.error}`);
-      }
-      if (evt.type === 'log' && evt.runId === 0 && /^automation error:/i.test(evt.message)) {
-        notifyFailure('Automation error', evt.message.replace(/^automation error:\s*/i, ''));
-      }
-      if (evt.type === 'temp:open' || evt.type === 'temp:address' || evt.type === 'temp:code') emitTemp(evt);
-    });
+  ipcMain.handle('automation:status', () => getSharedAutomationState());
+  ipcMain.handle('automation:start', async () => {
+    try { await requestGlobalAutomationStart(); }
+    catch (error) { sendAutomationLog(`Could not start shared automation: ${error instanceof Error ? error.message : String(error)}`); }
   });
-  ipcMain.handle('automation:stop', () => stopAutomation());
+  ipcMain.handle('automation:stop', async () => {
+    await requestGlobalAutomationStop();
+    await stopAutomation();
+  });
 
   // Full browser reset: stop the run, throw away every embedded view/session, then
   // reopen the pages that were visible. New views use empty in-memory partitions.
   ipcMain.handle('browser:reset', async () => {
+    await requestGlobalAutomationStop();
     await stopAutomation();
     await resetBrowserViews();
   });
@@ -216,18 +330,68 @@ function registerIpc() {
   ipcMain.handle('freeBrowser:back', () => freeBrowser.back());
   ipcMain.handle('freeBrowser:forward', () => freeBrowser.forward());
   ipcMain.handle('freeBrowser:reload', () => freeBrowser.reload());
+
+  ipcMain.handle('nordVpn:status', () => nordVpn.getNordVpnStatus());
+  ipcMain.handle('nordVpn:countries', () => nordVpn.listNordCountries());
+  ipcMain.handle('nordVpn:openApp', () => nordVpn.openNordVpnApp());
+  ipcMain.handle('nordVpn:connect', async (_e, countryCode: string) => {
+    const output = await nordVpn.connectNordCountry(countryCode);
+    await pushVpnStatus();
+    return output;
+  });
+  ipcMain.handle('nordVpn:disconnect', async () => {
+    const output = await nordVpn.disconnectNordVpn();
+    await pushVpnStatus();
+    return output;
+  });
 }
 
 app.whenReady().then(async () => {
+  await nordVpn.registerNordVpnAppInstance().catch((error) => console.error('[nordvpn] instance registration failed', error));
   registerIpc();
   createWindow();
+  stopSharedSync = startSharedAutomationSync({
+    onEvent: (event) => {
+      win?.webContents.send('automation:event', event);
+      if (event.type === 'temp:open' || event.type === 'temp:address' || event.type === 'temp:code') emitTemp(event);
+    },
+    onStart: (generation) => startLocalAutomation(generation),
+    onStop: () => { void stopAutomation(); },
+  });
+  browserConfigSync = setInterval(() => {
+    void syncBrowserSettingsAcrossInstances().catch((error) => console.warn('[browser-env] shared setting apply failed', error));
+  }, 1500);
+  browserConfigSync.unref();
   try {
-    const cfg = await getConfig();
-    const { environment } = buildBrowserEnvironment(cfg, null);
-    await applyBrowserEnvironment(environment);
+    await syncBrowserSettingsAcrossInstances();
   } catch (error) {
     console.warn('[browser-env] startup apply failed', error);
   }
+});
+
+let quitAfterVpnCleanup = false;
+let quitCleanupStarted = false;
+
+app.on('before-quit', (event) => {
+  if (quitAfterVpnCleanup) return;
+  event.preventDefault();
+  if (quitCleanupStarted) return;
+  quitCleanupStarted = true;
+  void (async () => {
+    try {
+      await requestGlobalAutomationStop();
+      await stopAutomation();
+      stopSharedSync?.();
+      if (browserConfigSync) clearInterval(browserConfigSync);
+      browserConfigSync = undefined;
+      await nordVpn.unregisterNordVpnAppInstanceAndDisconnectIfLast();
+    } catch (error) {
+      console.error('[nordvpn] disconnect on app exit failed', error);
+    } finally {
+      quitAfterVpnCleanup = true;
+      app.quit();
+    }
+  })();
 });
 
 app.on('window-all-closed', () => {

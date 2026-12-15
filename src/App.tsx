@@ -7,6 +7,7 @@ import ConfigTab from './tabs/ConfigTab';
 import FreeBrowserTab from './tabs/FreeBrowserTab';
 import ServiceTab from './tabs/ServiceTab';
 import TempMailSiteTab from './tabs/TempMailSiteTab';
+import VpnTab from './tabs/VpnTab';
 
 const tabs = [
   { id: 'config', label: 'Configuration' },
@@ -14,6 +15,7 @@ const tabs = [
   { id: 'service', label: 'Service' },
   { id: 'tempsite', label: 'Temp Mail Site' },
   { id: 'browser', label: 'Free Browser' },
+  { id: 'vpn', label: 'NordVPN' },
 ];
 
 function Pane({ active, children }: { active: boolean; children: ReactNode }) {
@@ -37,29 +39,33 @@ export default function App() {
     }
   };
 
-  useEffect(() => api.automation.onEvent((e: AutomationEvent) => {
-    const s = useAppStore.getState();
-    if (e.type === 'status') {
-      s.setRunning(e.running);
-      if (e.running) s.resetFlow();
-      else { s.resetFlow(); s.setStage('idle'); }
-    }
-    if (e.type === 'stage') s.setStage(e.stage);
-    if (e.type === 'focus') s.setTab(e.tab);
-    if (e.type === 'temp:address') s.setEmail(e.address);
-    if (e.type === 'temp:code') s.setCode(e.code);
-    if (e.type === 'run:info') {
-      if (e.phone) s.setPhone(e.phone);
-      if (e.email) s.setEmail(e.email);
-    }
-  }), []);
+  useEffect(() => {
+    const off = api.automation.onEvent((e: AutomationEvent) => {
+      const s = useAppStore.getState();
+      if (e.type === 'status') {
+        s.setRunning(e.running);
+        if (e.running) s.resetFlow();
+        else { s.resetFlow(); s.setStage('idle'); }
+      }
+      if (e.type === 'stage') s.setStage(e.stage);
+      if (e.type === 'focus') s.setTab(e.tab);
+      if (e.type === 'temp:address') s.setEmail(e.address);
+      if (e.type === 'temp:code') s.setCode(e.code);
+      if (e.type === 'run:info') {
+        if (e.phone) s.setPhone(e.phone);
+        if (e.email) s.setEmail(e.email);
+      }
+    });
+    void api.automation.status().then(({ running: isRunning }) => useAppStore.getState().setRunning(isRunning));
+    return off;
+  }, []);
 
   return (
     <div className="flex h-full flex-col bg-background text-foreground">
       <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-card px-3 py-2">
         <h1 className="mr-2 text-sm font-semibold">OTP Automation</h1>
-        <Button className="px-3 py-1 text-xs" onClick={() => void api.automation.start()} disabled={running || resetting}>Start</Button>
-        <Button className="px-3 py-1 text-xs" variant="destructive" onClick={() => void api.automation.stop()} disabled={!running}>Stop</Button>
+        <Button className="px-3 py-1 text-xs" onClick={() => void api.automation.start()} disabled={running || resetting}>Start all</Button>
+        <Button className="px-3 py-1 text-xs" variant="destructive" onClick={() => void api.automation.stop()} disabled={!running}>Stop all</Button>
         <Button className="px-3 py-1 text-xs" variant="outline" onClick={() => void resetBrowser()} disabled={resetting}>
           {resetting ? 'Resetting…' : 'Reset Browser'}
         </Button>
@@ -73,6 +79,7 @@ export default function App() {
         <Pane active={tab === 'service'}><ServiceTab active={tab === 'service'} /></Pane>
         <Pane active={tab === 'tempsite'}><TempMailSiteTab active={tab === 'tempsite'} /></Pane>
         <Pane active={tab === 'browser'}><FreeBrowserTab active={tab === 'browser'} /></Pane>
+        <Pane active={tab === 'vpn'}><VpnTab /></Pane>
       </main>
     </div>
   );
