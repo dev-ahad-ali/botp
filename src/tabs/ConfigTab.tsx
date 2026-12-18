@@ -326,6 +326,17 @@ export default function ConfigTab({ onOpenSite }: Props) {
                                     onChange={() => toggleService(service.key)}
                                 />
                                 <span className="font-medium">{service.name}</span>
+                                {service.key === "facebook" && (
+                                    <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground" onClick={(e) => e.stopPropagation()}>
+                                        <span>Live console range</span>
+                                        <input
+                                            type="checkbox"
+                                            className="h-4 w-4"
+                                            checked={["1", "true", "yes", "on"].includes((draft.facebook_live_range_enabled || "").trim().toLowerCase())}
+                                            onChange={(e) => set("facebook_live_range_enabled", e.target.checked ? "1" : "0")}
+                                        />
+                                    </span>
+                                )}
                             </label>
                         ))}
                     </div>
@@ -335,30 +346,44 @@ export default function ConfigTab({ onOpenSite }: Props) {
                         </div>
                         {(selectedServiceKeys.length ? selectedServiceKeys : serviceKeys).map((key) => {
                             const name = services.find((s) => s.key === key)?.name ?? key;
+                            const fbLive = ["1", "true", "yes", "on"].includes((draft.facebook_live_range_enabled || "").trim().toLowerCase());
                             return (
-                                <div key={key} className="grid grid-cols-[1fr_90px_90px] items-center gap-2 text-xs">
-                                    <span className="truncate font-medium">{name}</span>
-                                    <label className="flex items-center gap-1">
-                                        <span className="text-muted-foreground">Rounds</span>
-                                        <input
-                                            type="number"
-                                            min={1}
-                                            className="w-14 rounded border border-border bg-background px-1 py-0.5 text-xs"
-                                            value={draft[serviceRoundsKey(key)] ?? "5"}
-                                            onChange={(e) => set(serviceRoundsKey(key), e.target.value)}
-                                        />
-                                    </label>
-                                    <label className="flex items-center gap-1">
-                                        <span className="text-muted-foreground">Reset/</span>
-                                        <input
-                                            type="number"
-                                            min={0}
-                                            className="w-14 rounded border border-border bg-background px-1 py-0.5 text-xs"
-                                            value={draft[serviceResetEveryKey(key)] ?? "0"}
-                                            onChange={(e) => set(serviceResetEveryKey(key), e.target.value)}
-                                            title="Reset browser after this many rounds (0 = only between services / service default)"
-                                        />
-                                    </label>
+                                <div key={key} className="space-y-1">
+                                    <div className="grid grid-cols-[1fr_90px_90px] items-center gap-2 text-xs">
+                                        <span className="truncate font-medium">{name}</span>
+                                        <label className="flex items-center gap-1">
+                                            <span className="text-muted-foreground">Rounds</span>
+                                            <input
+                                                type="number"
+                                                min={1}
+                                                className="w-14 rounded border border-border bg-background px-1 py-0.5 text-xs"
+                                                value={draft[serviceRoundsKey(key)] ?? "5"}
+                                                onChange={(e) => set(serviceRoundsKey(key), e.target.value)}
+                                            />
+                                        </label>
+                                        <label className="flex items-center gap-1">
+                                            <span className="text-muted-foreground">Reset/</span>
+                                            <input
+                                                type="number"
+                                                min={0}
+                                                className="w-14 rounded border border-border bg-background px-1 py-0.5 text-xs"
+                                                value={draft[serviceResetEveryKey(key)] ?? "0"}
+                                                onChange={(e) => set(serviceResetEveryKey(key), e.target.value)}
+                                                title="Reset browser after this many rounds (0 = only between services / service default)"
+                                            />
+                                        </label>
+                                    </div>
+                                    {key === "facebook" && (
+                                        <label className="flex items-center gap-2 pl-1 text-xs text-muted-foreground">
+                                            <input
+                                                type="checkbox"
+                                                className="h-4 w-4"
+                                                checked={fbLive}
+                                                onChange={(e) => set("facebook_live_range_enabled", e.target.checked ? "1" : "0")}
+                                            />
+                                            <span>Use live console range for each round</span>
+                                        </label>
+                                    )}
                                 </div>
                             );
                         })}
@@ -422,6 +447,16 @@ export default function ConfigTab({ onOpenSite }: Props) {
                         <p className="mt-1 text-xs text-muted-foreground">
                             The getnum API rejects requests without this header. Click Save settings
                             after changing it.
+                        </p>
+                    </Field>
+                    <Field label="Facebook live console API URL">
+                        <Input
+                            value={draft.facebook_console_api_url ?? "https://api.2oo9.cloud/MXS47FLFX0U/tness/@public/api/console"}
+                            onChange={(e) => set("facebook_console_api_url", e.target.value)}
+                            placeholder="https://api.2oo9.cloud/MXS47FLFX0U/tness/@public/api/console"
+                        />
+                        <p className="mt-1 text-xs text-muted-foreground">
+                            Used only when Facebook live range is enabled. It picks the latest Facebook hit range and calls the number API with that range.
                         </p>
                     </Field>
                 </Card>

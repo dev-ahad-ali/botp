@@ -3,7 +3,7 @@ import { prisma } from '../db';
 import { getConfig } from '../config';
 import { getProvider, listProviders, listServices } from '../dbOps';
 import { randomPassword, randomFirstName, randomLastName } from '../generators';
-import { getNumber } from '../numbers/client';
+import { getLatestFacebookConsoleRange, getNumber } from '../numbers/client';
 import * as tempMail from '../tempMail/session';
 import { applyBrowserEnvironment } from '../../electron/browserEnvironment';
 import { resetBrowserViews } from '../../electron/browserReset';
@@ -131,7 +131,12 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
     singleServiceMode = services.length === 1;
 
     const ranges = await prisma.range.findMany({ where: { enabled: true }, orderBy: { sortOrder: 'asc' } });
-    if (!ranges.length) throw new Error('No ranges configured');
+    const fbLiveEnabled = ['1', 'true', 'yes', 'on'].includes((cfg.facebook_live_range_enabled || '').trim().toLowerCase());
+    const needsDbRanges = services.some((s) => !(s.key === 'facebook' && fbLiveEnabled));
+    if (!ranges.length && needsDbRanges) throw new Error('No ranges configured');
+    const baseRanges: Range[] = ranges.length
+      ? ranges
+      : [{ id: 0, display: 'live-console', prefix: '', country: '', enabled: true, sortOrder: 0, createdAt: new Date() } as Range];
 
     const legacyIds = parseIds(cfg.selected_range_ids || cfg.selected_range_id);
     // Every service uses its own range assignment. A missing key inherits the legacy global
@@ -142,7 +147,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
       const hasOwn = Object.prototype.hasOwnProperty.call(cfg, key);
       const ids = hasOwn ? parseIds(cfg[key]) : legacyIds;
       const picked = ids.length ? ranges.filter((range) => ids.includes(range.id)) : [];
-      rotations.set(service.key, picked.length ? picked : ranges);
+      rotations.set(service.key, picked.length ? picked : baseRanges);
     }
     // Each service keeps its own rotation position across batches.
     const rangeIndex = new Map<string, number>(services.map((service) => [service.key, 0]));
@@ -280,9 +285,11 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
             const proxyEnabled = isProxyEnabled(cfg, service.key);
 
             const index = rangeIndex.get(service.key) ?? 0;
-            const range = rotation[index % rotation.length];
+            const selectedRange = rotation[index % rotation.length];
             // Advance rotation only on first attempt of this round; retries keep same slot? No - advance to avoid stuck number/range.
             rangeIndex.set(service.key, index + 1);
+            const useLiveFacebookRange = service.key === 'facebook' && ['1', 'true', 'yes', 'on'].includes((cfg.facebook_live_range_enabled || '').trim().toLowerCase());
+            const facebookConsoleUrl = (cfg.facebook_console_api_url || 'https://api.2oo9.cloud/MXS47FLFX0U/tness/@public/api/console').trim();
 
             if (usesTempMail && !isRetry) {
               if (round > 0) {
@@ -296,7 +303,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
             const run = await prisma.run.create({
               data: {
                 serviceKey: service.key,
-                rangeId: range.id,
+                rangeId: selectedRange.id,
                 providerId: usesTempMail && provider ? provider.id : null,
                 status: 'running',
               },
@@ -309,26 +316,34 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
               emit({ type: 'log', runId: run.id, message, data });
             };
 
+            let activeRange = selectedRange;
+            let activeRid = selectedRange.prefix;
+            if (useLiveFacebookRange) {
+              activeRid = await stoppable(getLatestFacebookConsoleRange({ url: facebookConsoleUrl, headerRaw: cfg.number_api_header }));
+              activeRange = { ...selectedRange, display: activeRid, prefix: activeRid };
+              await log(`Facebook live console range selected: ${activeRid}`, { consoleUrl: facebookConsoleUrl });
+            }
+
             attempt += 1;
             emit({
               type: 'run:start',
               runId: run.id,
               service: service.name,
-              range: range.display,
+              range: activeRange.display,
               pkg: usesTempMail && provider ? provider.adapterKey : service.key,
             });
             if (usesTempMail && provider) await log(`temp-mail site: ${provider.name} (${address})`);
 
             try {
-              const number = await stoppable(getNumber({ url: cfg.number_api_url, headerRaw: cfg.number_api_header, rid: range.prefix }));
+              const number = await stoppable(getNumber({ url: cfg.number_api_url, headerRaw: cfg.number_api_header, rid: activeRid }));
               if (shouldStop) throw new Error('Stopped');
-              await log(`phone fetched: ${number.phone}`, { country: number.country, countryCode: number.countryCode, dialCode: number.dialCode });
+              await log(`phone fetched: ${number.phone}`, { country: number.country, countryCode: number.countryCode, dialCode: number.dialCode, range: activeRid });
               emit({
                 type: 'run:info',
                 runId: run.id,
                 phone: number.phone,
                 email: usesTempMail ? address : undefined,
-                range: range.display,
+                range: activeRange.display,
               });
 
               const { environment, profile } = buildBrowserEnvironment(cfg, number, proxySession, service.key);
@@ -358,12 +373,21 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
               const lastName = randomLastName();
               const password = randomPassword(16);
               const getNextNumber = async () => {
-                const retry = await stoppable(getNumber({ url: cfg.number_api_url, headerRaw: cfg.number_api_header, rid: range.prefix }));
+                const retryRid = useLiveFacebookRange
+                  ? await stoppable(getLatestFacebookConsoleRange({ url: facebookConsoleUrl, headerRaw: cfg.number_api_header }))
+                  : activeRid;
+                if (retryRid !== activeRid) {
+                  activeRid = retryRid;
+                  activeRange = { ...selectedRange, display: retryRid, prefix: retryRid };
+                  await log(`Facebook live console range refreshed: ${retryRid}`, { consoleUrl: facebookConsoleUrl });
+                }
+                const retry = await stoppable(getNumber({ url: cfg.number_api_url, headerRaw: cfg.number_api_header, rid: retryRid }));
                 if (shouldStop) throw new Error('Stopped');
                 await log(`retry phone fetched: ${retry.phone}`, {
                   country: retry.country,
                   countryCode: retry.countryCode,
                   dialCode: retry.dialCode,
+                  range: retryRid,
                 });
                 return retry;
               };
@@ -377,7 +401,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
                 firstName,
                 lastName,
                 number,
-                rangeDisplay: range.display,
+                rangeDisplay: activeRange.display,
                 getNumber: getNextNumber,
                 getNextNumber,
                 registration: { firstName, lastName, password },
@@ -501,10 +525,15 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
             await wait(switchMs);
             continue;
           } else {
-            emit({ type: 'log', runId: 0, message: `${service.name}: exhausted retries; single service selected, stopping automation` });
-            shouldStop = true;
-            stopSignal.resolve();
-            break;
+            emit({ type: 'log', runId: 0, message: `${service.name}: exhausted retries; resetting browser and restarting service` });
+            emit({ type: 'focus', tab: 'service' });
+            serviceView.rememberStartUrl(service.startUrl);
+            await resetBrowserViews({ includeTempMail: service.usesTempMail !== false }).catch(() => undefined);
+            await serviceView.openSite(service.startUrl).catch(() => undefined);
+            const switchMs = getWaitMs(cfg, '__engine', 'service_switch', isProxyEnabled(cfg, service.key));
+            emit({ type: 'log', runId: 0, message: `restarted ${service.name} (${service.startUrl}); waiting ${Math.round(switchMs/1000)}s for page/captcha load` });
+            await wait(switchMs);
+            continue;
           }
         }
 

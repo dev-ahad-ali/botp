@@ -91,3 +91,32 @@ export async function getNumber({ url, headerRaw, rid }: GetNumberArgs): Promise
 
   return parseNumberInfo(await res.json());
 }
+
+type ConsoleHit = { message?: string; range?: string; sid?: string; time?: number | string };
+
+export async function getLatestFacebookConsoleRange({ url, headerRaw }: { url: string; headerRaw?: string }): Promise<string> {
+  if (!url) throw new Error('Facebook console API URL is not configured');
+
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  const header = parseHeader(headerRaw);
+  if (header) headers[header[0]] = header[1];
+
+  const res = await fetch(url, { method: 'GET', headers });
+  if (!res.ok) {
+    const detail = await errorMessage(res);
+    throw new Error(`facebook console HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
+  }
+
+  const json = await res.json() as any;
+  const hits: ConsoleHit[] = Array.isArray(json?.data?.hits) ? json.data.hits : [];
+  const facebookHits = hits.filter((hit) => {
+    const sid = String(hit?.sid || '').trim().toLowerCase();
+    const range = String(hit?.range || '').trim();
+    return sid === 'facebook' && !!range;
+  });
+  facebookHits.sort((a, b) => Number(b?.time || 0) - Number(a?.time || 0));
+
+  const range = String(facebookHits[0]?.range || '').trim();
+  if (!range) throw new Error('Facebook console API: no Facebook range found in response');
+  return range;
+}
