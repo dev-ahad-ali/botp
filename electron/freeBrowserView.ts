@@ -32,7 +32,7 @@ export function updateBounds() {
 async function ensureView() {
   if (!view) {
     // A fresh in-memory partition per reset behaves like a brand-new browser profile.
-    view = new WebContentsView({ webPreferences: { sandbox: true, partition: `automation-browser-${sessionId}` } });
+    view = new WebContentsView({ webPreferences: { sandbox: true, partition: `automation-browser-${sessionId}`, disableBlinkFeatures: 'WebAuthentication,WebAuthenticationConditionalUI' } });
     registerBrowserWebContents(view.webContents);
     view.webContents.on('did-navigate', (_e, url) => win?.webContents.send('freeBrowser:url', url));
     view.webContents.on('did-navigate-in-page', (_e, url) => win?.webContents.send('freeBrowser:url', url));

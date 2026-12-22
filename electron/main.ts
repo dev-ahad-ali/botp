@@ -1,5 +1,9 @@
 import { app, BrowserWindow, ipcMain, Notification } from 'electron';
 import path from 'node:path';
+
+// Disable WebAuthn/passkey at the Chromium feature level so no page can trigger the
+// Windows native "Windows Security / security key" dialog.
+app.commandLine.appendSwitch('disable-features', 'WebAuthentication,WebAuthn');
 import { startAutomation, stopAutomation } from '../server/automation/engine';
 import { SERVICES } from '../server/automation/registry';
 import type { TempMailEvent } from '../server/automation/types';

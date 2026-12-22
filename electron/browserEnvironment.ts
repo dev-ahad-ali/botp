@@ -92,6 +92,67 @@ function configureProxyAuth() {
   });
 }
 
+const WEBAUTHN_BLOCK_SCRIPT = `(() => {
+  try {
+    const block = async () => { throw new DOMException('The operation either timed out or was not allowed.', 'NotAllowedError'); };
+    const PK = window.PublicKeyCredential;
+    if (PK && !PK.__otpPatched) {
+      try { PK.isUserVerifyingPlatformAuthenticatorAvailable = async () => false; } catch {}
+      try { PK.isConditionalMediationAvailable = async () => false; } catch {}
+      try { PK.__otpPatched = true; } catch {}
+    }
+    const creds = navigator.credentials;
+    if (creds && !creds.__otpPatched) {
+      const origCreate = creds.create ? creds.create.bind(creds) : null;
+      const origGet = creds.get ? creds.get.bind(creds) : null;
+      const patched = Object.create(Object.getPrototypeOf(creds));
+      for (const k of Object.getOwnPropertyNames(creds)) { try { if (!(k in patched)) patched[k] = creds[k]; } catch {} }
+      patched.create = (o) => (o && o.publicKey) ? block() : (origCreate ? origCreate(o) : Promise.resolve(null));
+      patched.get = (o) => (o && (o.publicKey || o.mediation === 'conditional')) ? block() : (origGet ? origGet(o) : Promise.resolve(null));
+      if (creds.preventSilentAccess) patched.preventSilentAccess = creds.preventSilentAccess.bind(creds);
+      patched.__otpPatched = true;
+      try { Object.defineProperty(navigator, 'credentials', { value: patched, configurable: true, enumerable: true }); }
+      catch { try { creds.create = patched.create; creds.get = patched.get; } catch {} }
+    }
+  } catch {}
+})();`;
+
+function configureWebAuthnBlock(session: Session) {
+  try {
+    const s = session as any;
+    // Runs before any page script in any frame (Electron 35+). Prevents pages from
+    // triggering WebAuthn/passkey flows that show the Windows native security dialog.
+    const existing = typeof s.getPreloadScripts === 'function' ? s.getPreloadScripts() : [];
+    if (!existing.some((p: any) => p?.id === 'otp-webauthn-block')) {
+      s.registerPreloadScripts?.([{
+        id: 'otp-webauthn-block',
+        type: 'frame',
+        script: WEBAUTHN_BLOCK_SCRIPT,
+      }]);
+    }
+  } catch (error) {
+    warn('webauthn preload registration failed', error);
+  }
+
+  // Fallback for pages already loaded / environments where preload scripts don't run:
+  // inject on navigation as early as we can.
+  try {
+    const anySession = session as any;
+    if (!anySession.__otpWebAuthnFallback) {
+      anySession.__otpWebAuthnFallback = true;
+      const handler = (_event: any, contents: WebContents) => {
+        if (contents.isDestroyed() || contents.session !== session) return;
+        const inject = () => { if (!contents.isDestroyed()) void contents.executeJavaScript(WEBAUTHN_BLOCK_SCRIPT, true).catch(() => {}); };
+        contents.on('dom-ready', inject);
+        inject();
+      };
+      app.on('web-contents-created', handler);
+    }
+  } catch (error) {
+    warn('webauthn fallback registration failed', error);
+  }
+}
+
 function configurePermissions(session: Session) {
   if (configuredSessions.has(session)) return;
   configuredSessions.add(session);
@@ -109,12 +170,35 @@ function configurePermissions(session: Session) {
       callback(!isTempMailIo);
       return;
     }
+    // Security keys / authenticators can trigger Windows native prompts.
+    const p = String(permission);
+    if (p === 'hid' || p === 'usb' || p === 'serial' || p === 'bluetooth') {
+      callback(false);
+      return;
+    }
     callback(true);
   });
+
+  // Prevent WebAuthn/security-key device chooser dialogs (Windows).
+  (session as any).on?.('select-hid-device', (event: any, _details: any, callback: (id: string) => void) => {
+    event.preventDefault();
+    callback('');
+  });
+  (session as any).on?.('select-usb-device', (event: any, _details: any, callback: (id?: string) => void) => {
+    event.preventDefault();
+    callback();
+  });
+  (session as any).on?.('select-serial-port', (event: any, _details: any, callback: (id: string) => void) => {
+    event.preventDefault();
+    callback('');
+  });
+  (session as any).setDevicePermissionHandler?.(() => false);
+  (session as any).setUSBProtectedClassesHandler?.(() => []);
 }
 
 async function applyToSession(session: Session, env: BrowserEnvironment) {
   configureProxyAuth();
+  configureWebAuthnBlock(session);
   configurePermissions(session);
   if (env.proxyCredentials) proxyCredentialsBySession.set(session, env.proxyCredentials);
   else proxyCredentialsBySession.delete(session);
@@ -141,6 +225,8 @@ async function applyToSession(session: Session, env: BrowserEnvironment) {
 export function registerBrowserWebContents(wc: WebContents) {
   if (views.has(wc)) return;
   views.add(wc);
+  // Must happen before navigation to prevent Windows native WebAuthn/passkey prompt.
+  configureWebAuthnBlock(wc.session);
   wc.once('destroyed', () => {
     views.delete(wc);
     if (attachedDebugger.has(wc)) {

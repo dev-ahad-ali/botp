@@ -107,7 +107,7 @@ export function updateBounds() {
 async function ensureView(): Promise<WebContentsView> {
   if (!view) {
     // A fresh in-memory partition per reset behaves like a brand-new browser profile.
-    view = new WebContentsView({ webPreferences: { partition: `automation-browser-${sessionId}` } });
+    view = new WebContentsView({ webPreferences: { partition: `automation-browser-${sessionId}`, disableBlinkFeatures: 'WebAuthentication,WebAuthenticationConditionalUI' } });
     registerBrowserWebContents(view.webContents);
     // Block clicks on ads/other links inside the inbox; only home and opened messages stay loaded.
     view.webContents.on('will-navigate', (event, url) => {
