@@ -6,7 +6,10 @@ import type { AutomationEvent } from '../server/automation/types';
 
 type SharedControl = { generation: string; action: 'start' | 'stop'; requestedAt: number; requestedBy: number };
 type SharedEvent = { pid: number; generation: string; event: AutomationEvent };
+type SharedVpnClaim = { generation: string; pid: number; token: string; phase: 'prepare' | 'rotate'; action: string; updatedAt: number; roundId?: string };
+
 const runtimeDir = getSharedAppDataPath('runtime');
+const vpnClaimPath = path.join(runtimeDir, 'vpn-claim.json');
 const controlPath = path.join(runtimeDir, 'automation-control.json');
 const stateLock = path.join(runtimeDir, 'automation-control-lock');
 const eventsPath = path.join(runtimeDir, 'automation-events.jsonl');
@@ -83,7 +86,7 @@ export async function requestGlobalAutomationStop() {
 
 export async function getSharedAutomationState() {
   const control = await readJson<SharedControl>(controlPath);
-  return { running: control?.action === 'start', generation: control?.generation };
+  return { running: control?.action === 'start', generation: control?.generation, requestedBy: control?.requestedBy };
 }
 
 export async function publishAutomationEvent(generation: string, event: AutomationEvent) {
@@ -133,7 +136,10 @@ export function startSharedAutomationSync(options: {
         options.onEvent({ type: 'stage', stage: 'idle' });
         options.onStop();
       }
-      await emitSharedEvents(options.onEvent);
+      // Do NOT mirror other instances' detailed logs/stage/run events into this UI.
+      // Each instance runs its own automation; mirroring makes steps/logs look mixed.
+      // Still drain the shared events file so it doesn't grow forever.
+      eventOffset = (await fs.readFile(eventsPath).catch(() => Buffer.alloc(0))).length;
     })().catch((error) => console.error('[automation-sync] poll failed', error)).finally(() => { polling = false; });
   }, 300);
   pollTimer.unref();
@@ -144,3 +150,5 @@ export function startSharedAutomationSync(options: {
 }
 
 export const currentAutomationGeneration = () => currentGeneration;
+
+

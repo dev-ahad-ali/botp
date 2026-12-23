@@ -81,7 +81,7 @@ async function pushVpnStatus() {
   try { emitVpnStatus(await nordVpn.getNordVpnStatus()); } catch { /* status is best-effort */ }
 }
 
-async function prepareVpnForAutomation() {
+async function prepareVpnForAutomation(generation: string) {
   const cfg = await getConfig();
   if (!rotationEnabled(cfg)) return;
   const configuredCountries = rotationCountries(cfg);
@@ -91,6 +91,27 @@ async function prepareVpnForAutomation() {
   const unavailable = configuredCountries.filter((country) => !available.has(country));
   if (!countries.length) throw new Error(`None of the selected NordVPN countries are available: ${configuredCountries.join(', ')}.`);
   if (unavailable.length) sendAutomationLog(`NordVPN skipped unavailable selected countries: ${unavailable.join(', ')}.`);
+
+  // Only one instance should issue NordVPN connect commands. All instances share
+  // the same system VPN connection, so others must not send duplicate connects.
+  const shared = await getSharedAutomationState();
+  const isOwner = shared.requestedBy === process.pid || !shared.requestedBy;
+  if (!isOwner) {
+    // Wait briefly for owner to connect, but never block automation startup forever.
+    const deadline = Date.now() + 60_000;
+    let status = await nordVpn.getNordVpnStatus().catch(() => undefined);
+    while (Date.now() < deadline) {
+      if (status?.connected) break;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      status = await nordVpn.getNordVpnStatus().catch(() => undefined);
+    }
+    if (status?.connected) sendAutomationLog(`NordVPN: using shared connection${status.countryCode ? ` (${status.countryCode})` : ''} (managed by another app instance).`);
+    else sendAutomationLog('NordVPN: no shared connection detected yet; continuing (another app instance manages VPN).');
+    await pushVpnStatus();
+    return;
+  }
+
+  // Owner instance connects once. Others reuse the same shared VPN connection.
   const country = rotationMode(cfg) === 'random' ? countries[Math.floor(Math.random() * countries.length)] : countries[0];
   const result = await nordVpn.ensureNordVpnConnected(country, countries);
   if (result.switched) sendAutomationLog(`NordVPN switched ${result.from ? `${result.from} → ` : 'to '}${result.country}.`);
@@ -98,16 +119,18 @@ async function prepareVpnForAutomation() {
   await pushVpnStatus();
 }
 
-async function rotateVpnAfterSuccessfulRound() {
+async function rotateVpnAfterSuccessfulRound(_generation?: string) {
   const cfg = await getConfig();
-  const result = await nordVpn.rotateAfterSuccessfulRound({
-    enabled: rotationEnabled(cfg),
-    countries: rotationCountries(cfg),
-    every: rotationCount(cfg),
-    mode: rotationMode(cfg),
-  });
-  if (result.rotated) sendAutomationLog(`NordVPN rotated ${result.from ? `${result.from} → ` : 'to '}${result.country} after ${result.successes} successful round${result.successes === 1 ? '' : 's'}.`);
-  else if (result.reason === 'waiting') sendAutomationLog(`NordVPN: ${result.successes}/${result.every} successful rounds until the next country switch.`);
+  const enabled = rotationEnabled(cfg);
+  const countries = rotationCountries(cfg);
+  const every = rotationCount(cfg);
+  const mode = rotationMode(cfg);
+
+  // Count successful rounds across ALL app instances (shared state/lock in nordVpn.ts),
+  // but only one actual NordVPN switch happens when the shared threshold is reached.
+  const result = await nordVpn.rotateAfterSuccessfulRound({ enabled, countries, every, mode });
+  if (result.rotated) sendAutomationLog(`NordVPN rotated ${result.from ? `${result.from} → ` : 'to '}${result.country} after ${result.successes} successful round${result.successes === 1 ? '' : 's'} (total across instances).`);
+  else if (result.reason === 'waiting') sendAutomationLog(`NordVPN: ${result.successes}/${result.every} successful rounds until the next country switch (total across instances).`);
   else if (result.reason === 'single-country') sendAutomationLog('NordVPN: only one country is selected, so there is nothing to rotate to.');
   await pushVpnStatus();
 }
@@ -136,7 +159,7 @@ function startLocalAutomation(generation: string) {
   activeAutomationGeneration = generation;
   void (async () => {
     try {
-      await prepareVpnForAutomation();
+      await prepareVpnForAutomation(generation);
       const sharedState = await getSharedAutomationState();
       if (!sharedState.running || sharedState.generation !== generation) return;
       automationStarting = false;
@@ -148,7 +171,7 @@ function startLocalAutomation(generation: string) {
           notifyFailure('Automation error', event.message.replace(/^automation error:\s*/i, ''));
         }
         if (event.type === 'temp:open' || event.type === 'temp:address' || event.type === 'temp:code') emitTemp(event);
-      }, { onSuccessfulRound: rotateVpnAfterSuccessfulRound });
+      }, { onSuccessfulRound: () => rotateVpnAfterSuccessfulRound(generation) });
     } catch (error) {
       sendAutomationLog(`Automation instance failed to start: ${error instanceof Error ? error.message : String(error)}`);
     }
