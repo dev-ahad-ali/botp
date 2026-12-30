@@ -132,16 +132,28 @@ export const deleteRange = async (id: number) => {
 
 import { SERVICES } from './automation/registry';
 
+let serviceSyncInFlight: Promise<void> | null = null;
+
+const syncServices = () => {
+  if (!serviceSyncInFlight) {
+    serviceSyncInFlight = (async () => {
+      for (const svc of Object.values(SERVICES)) {
+        await prisma.service.upsert({
+          where: { key: svc.key },
+          create: { key: svc.key, name: svc.name, enabled: true },
+          update: { name: svc.name },
+        });
+      }
+    })().finally(() => {
+      serviceSyncInFlight = null;
+    });
+  }
+  return serviceSyncInFlight;
+};
+
 export const listServices = async () => {
   // Ensure newly added registry services exist in existing DBs (no manual seed required).
-  for (const svc of Object.values(SERVICES)) {
-    const existing = await prisma.service.findUnique({ where: { key: svc.key } });
-    if (!existing) {
-      await prisma.service.create({ data: { key: svc.key, name: svc.name, enabled: true } });
-    } else if (existing.name !== svc.name) {
-      await prisma.service.update({ where: { key: svc.key }, data: { name: svc.name } });
-    }
-  }
+  await syncServices();
 
   const services = await prisma.service.findMany({ where: { enabled: true }, orderBy: { id: 'asc' } });
   return services.filter((service) => service.key in SERVICES);
