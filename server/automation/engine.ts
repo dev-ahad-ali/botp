@@ -222,6 +222,14 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
 
         const usesTempMail = service.usesTempMail !== false;
         const rotation = rotations.get(service.key) ?? ranges;
+        if (service.rotateRangeEveryNumbers && service.rotateRangeEveryNumbers > 0) {
+          const rotateN = positiveInt(cfg[serviceRotateNumbersKey(service.key)], service.rotateRangeEveryNumbers);
+          emit({
+            type: 'log',
+            runId: 0,
+            message: `${service.name}: rotating ${rotation.length} range(s) every ${rotateN} numbers (${rotation.map((r) => r.display).join(', ')})`,
+          });
+        }
 
         serviceView.rememberStartUrl(service.startUrl);
         const view: ServiceView = {
