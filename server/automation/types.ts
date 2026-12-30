@@ -44,6 +44,8 @@ export type RunContext = {
   getNumber: () => Promise<NumberInfo>;
   /** Alias for getNumber (newer services). */
   getNextNumber: () => Promise<NumberInfo>;
+  /** Returns the currently active range display (may change after getNextNumber rotates). */
+  getCurrentRange?: () => string;
   getCode: () => Promise<string>;
   registration: { firstName: string; lastName: string; password: string };
   tempMail?: {
@@ -69,6 +71,8 @@ export interface AutomationService {
   resetBrowserPerRound?: boolean;
   /** Keep the current browser session and page intact (no reload on start/stop/retry and no browser reset). */
   preserveSession?: boolean;
+  /** Rotate to the next range after this many generated numbers (across rounds and retries). */
+  rotateRangeEveryNumbers?: number;
   /** Optional hook used after a reset to confirm the form is ready before the next run. */
   waitForStart?(view: ServiceView, stop: () => boolean, timeoutMs?: number, proxyEnabled?: boolean, waitMs?: (stepKey: string) => number): Promise<void>;
   run(ctx: RunContext): Promise<void | string>;

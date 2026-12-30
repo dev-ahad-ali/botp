@@ -19,6 +19,7 @@ const ROUND_MAX_RETRIES = 3;
 
 const serviceRoundsKey = (serviceKey: string) => `service_rounds_${serviceKey}`;
 const serviceResetEveryKey = (serviceKey: string) => `service_reset_every_${serviceKey}`;
+const serviceRotateNumbersKey = (serviceKey: string) => `service_rotate_numbers_${serviceKey}`;
 
 function positiveInt(value: string | undefined, fallback: number) {
   const n = Number((value ?? '').trim());
@@ -153,6 +154,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
     }
     // Each service keeps its own rotation position across batches.
     const rangeIndex = new Map<string, number>(services.map((service) => [service.key, 0]));
+    const rangeNumberCount = new Map<string, number>(services.map((service) => [service.key, 0]));
 
     const needsTempMail = services.some((service) => service.usesTempMail !== false);
     const tempProviders: NonNullable<Awaited<ReturnType<typeof getProvider>>>[] = [];
@@ -295,10 +297,35 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
             const proxySession = newProxySession();
             const proxyEnabled = isProxyEnabled(cfg, service.key);
 
-            const index = rangeIndex.get(service.key) ?? 0;
-            const selectedRange = rotation[index % rotation.length];
-            // Advance rotation only on first attempt of this round; retries keep same slot? No - advance to avoid stuck number/range.
-            rangeIndex.set(service.key, index + 1);
+            const rotateEveryNumbers = service.rotateRangeEveryNumbers && service.rotateRangeEveryNumbers > 0
+              ? positiveInt(cfg[serviceRotateNumbersKey(service.key)], service.rotateRangeEveryNumbers)
+              : 0;
+            const takeRangeForNumber = () => {
+              const count = rangeNumberCount.get(service.key) ?? 0;
+              const idx = Math.floor(count / rotateEveryNumbers) % rotation.length;
+              return {
+                range: rotation[idx],
+                advance: () => { rangeNumberCount.set(service.key, count + 1); },
+              };
+            };
+
+            let selectedRange: Range;
+            let advanceInitialNumber = () => {};
+            if (rotateEveryNumbers > 0) {
+              if (isRetry && rotation.length > 1) {
+                const count = rangeNumberCount.get(service.key) ?? 0;
+                const nextBlockStart = (Math.floor(count / rotateEveryNumbers) + 1) * rotateEveryNumbers;
+                rangeNumberCount.set(service.key, nextBlockStart);
+              }
+              const taken = takeRangeForNumber();
+              selectedRange = taken.range;
+              advanceInitialNumber = taken.advance;
+            } else {
+              const index = rangeIndex.get(service.key) ?? 0;
+              selectedRange = rotation[index % rotation.length];
+              // Advance rotation only on first attempt of this round; retries keep same slot? No - advance to avoid stuck number/range.
+              rangeIndex.set(service.key, index + 1);
+            }
             const useLiveFacebookRange = service.key === 'facebook' && ['1', 'true', 'yes', 'on'].includes((cfg.facebook_live_range_enabled || '').trim().toLowerCase());
             const facebookConsoleUrl = (cfg.facebook_console_api_url || 'https://api.2oo9.cloud/MXS47FLFX0U/tness/@public/api/console').trim();
 
@@ -348,6 +375,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
             try {
               const number = await stoppable(getNumber({ url: cfg.number_api_url, headerRaw: cfg.number_api_header, rid: activeRid }));
               if (shouldStop) throw new Error('Stopped');
+              advanceInitialNumber();
               await log(`phone fetched: ${number.phone}`, { country: number.country, countryCode: number.countryCode, dialCode: number.dialCode, range: activeRid });
               emit({
                 type: 'run:info',
@@ -384,16 +412,34 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
               const lastName = randomLastName();
               const password = randomPassword(16);
               const getNextNumber = async () => {
-                const retryRid = useLiveFacebookRange
-                  ? await stoppable(getLatestFacebookConsoleRange({ url: facebookConsoleUrl, headerRaw: cfg.number_api_header }))
-                  : activeRid;
-                if (retryRid !== activeRid) {
-                  activeRid = retryRid;
-                  activeRange = { ...selectedRange, display: retryRid, prefix: retryRid };
-                  await log(`Facebook live console range refreshed: ${retryRid}`, { consoleUrl: facebookConsoleUrl });
+                let retryRid = activeRid;
+                let advanceRetryNumber = () => {};
+                if (useLiveFacebookRange) {
+                  retryRid = await stoppable(getLatestFacebookConsoleRange({ url: facebookConsoleUrl, headerRaw: cfg.number_api_header }));
+                  if (retryRid !== activeRid) {
+                    activeRid = retryRid;
+                    activeRange = { ...selectedRange, display: retryRid, prefix: retryRid };
+                    await log(`Facebook live console range refreshed: ${retryRid}`, { consoleUrl: facebookConsoleUrl });
+                  }
+                } else if (rotateEveryNumbers > 0) {
+                  const taken = takeRangeForNumber();
+                  advanceRetryNumber = taken.advance;
+                  if (taken.range.id !== activeRange.id) {
+                    activeRange = taken.range;
+                    activeRid = taken.range.prefix;
+                    await log(`range rotated after ${rotateEveryNumbers} numbers: ${activeRange.display}`);
+                  }
+                  retryRid = activeRid;
                 }
                 const retry = await stoppable(getNumber({ url: cfg.number_api_url, headerRaw: cfg.number_api_header, rid: retryRid }));
                 if (shouldStop) throw new Error('Stopped');
+                advanceRetryNumber();
+                emit({
+                  type: 'run:info',
+                  runId: run.id,
+                  phone: retry.phone,
+                  range: activeRange.display,
+                });
                 await log(`retry phone fetched: ${retry.phone}`, {
                   country: retry.country,
                   countryCode: retry.countryCode,
@@ -415,6 +461,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
                 rangeDisplay: activeRange.display,
                 getNumber: getNextNumber,
                 getNextNumber,
+                getCurrentRange: () => activeRange.display,
                 registration: { firstName, lastName, password },
                 tempMail: usesTempMail ? {
                   address,
