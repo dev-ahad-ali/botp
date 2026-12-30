@@ -1,3 +1,4 @@
+import { autodeskService } from './services/autodesk';
 import { bumrungradService } from './services/bumrungrad';
 import { facebookService } from './services/facebook';
 import { agodaService } from './services/agoda';
@@ -15,4 +16,5 @@ export const SERVICES: Record<string, AutomationService> = {
   instagram: instagramService,
   agoda: agodaService,
   stripe: stripeService,
+  autodesk: autodeskService,
 };

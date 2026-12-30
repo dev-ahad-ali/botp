@@ -119,6 +119,18 @@ export const SERVICE_WAIT_DEFS: ServiceWaitDef[] = [
       S('before_next_phone_round', 'Before next phone-number round', 1, 1),
     ],
   },
+  {
+    service: 'autodesk',
+    label: 'Autodesk',
+    steps: [
+      S('action_pause', 'Small pause between actions', 0.3, 0.3),
+      S('after_form1_submit', 'Wait after Complete to submit before Form 2', 2, 2),
+      S('after_send_code_click', 'Wait after Send security code click', 2, 2),
+      S('resend_delay', 'Delay between Resend code clicks', 1, 1),
+      S('after_resend', 'Wait after Resend code before clicking Back', 1, 1),
+      S('after_back', 'Wait after clicking Back before next round', 1, 1),
+    ],
+  },
 ];
 
 export function waitSettingKey(service: string, step: string, mode: 'env' | 'noenv') {

@@ -67,6 +67,11 @@ async function main() {
       create: { key: 'stripe', name: 'Stripe', enabled: true },
       update: { name: 'Stripe', enabled: true },
     }),
+    prisma.service.upsert({
+      where: { key: 'autodesk' },
+      create: { key: 'autodesk', name: 'Autodesk', enabled: true },
+      update: { name: 'Autodesk', enabled: true },
+    }),
   ]);
 
   const sites = [
