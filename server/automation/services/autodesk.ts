@@ -176,12 +176,13 @@ const DETECT_FORM2_OUTCOME = `() => {
 
   const sendBtn = buttons.find((b) => /^send security code$/i.test((b.textContent || b.innerText || '').trim()));
   const sendBusy = Boolean(sendBtn && (sendBtn.disabled || sendBtn.getAttribute('aria-busy') === 'true'));
-  const alertText = Array.from(root.querySelectorAll('[role="alert"], .MuiAlert-message'))
+  const alertText = Array.from(root.querySelectorAll('[role="alert"], .MuiAlert-message, .MuiFormHelperText-root, .Mui-error'))
     .filter(visible)
     .map((el) => (el.textContent || el.innerText || '').trim())
     .join(' ');
   const bodyText = (root.textContent || '').trim();
-  const hasFailureMsg = /unable to send a code to this number/i.test(alertText) || /unable to send a code to this number/i.test(bodyText);
+  const failurePattern = /unable to send a code to this number|please enter a valid phone number/i;
+  const hasFailureMsg = failurePattern.test(alertText) || failurePattern.test(bodyText);
 
   if (hasFailureMsg && sendBtn && !sendBusy) {
     return 'failed';
@@ -204,12 +205,20 @@ const CLICK_RESEND_CODE = `() => {
 
 const CLICK_BACK = `() => {
   const visible = (el) => Boolean(el && (el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0));
-  const btn = document.querySelector('button[data-testid="trial-intake-back-button"]')
-    || Array.from(document.querySelectorAll('button')).find((b) => visible(b) && /back/i.test((b.textContent || b.innerText || '').trim()));
+  const btn = document.querySelector('button[data-click-loc="phone_verification_back"]')
+    || (document.querySelector('#schema-form-phoneVerification')
+      ? document.querySelector('button[data-testid="trial-intake-back-button"]')
+      : null);
   if (!btn || !visible(btn) || btn.disabled) return false;
   btn.scrollIntoView({ block: 'center' });
   btn.click();
   return true;
+}`;
+
+const IS_ON_FORM2 = `() => {
+  const visible = (el) => Boolean(el && (el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0));
+  return visible(document.querySelector('#schema-form-phoneVerification'))
+    || visible(document.querySelector('button[data-click-loc="phone_verification_back"]'));
 }`;
 
 async function waitForStage(
@@ -325,88 +334,126 @@ export const autodeskService: AutomationService = {
   usesTempMail: false,
   resetBrowserPerRound: false,
   preserveSession: true,
+  rotateRangeEveryNumbers: 5,
 
   async waitForStart(view, stop, timeoutMs) {
     await waitForStage(view, 'form1', stop, timeoutMs ?? 120_000);
   },
 
   async run(ctx) {
-    const { view, stepPause, waitMs, number, getNextNumber, log, stop } = ctx;
+    const { view, stepPause, waitMs, number, rangeDisplay, getNextNumber, getCurrentRange, log, stop } = ctx;
     const actionPauseMs = waitMs('action_pause');
     const afterForm1SubmitMs = waitMs('after_form1_submit');
     const afterSendCodeClickMs = waitMs('after_send_code_click');
     const resendDelayMs = waitMs('resend_delay');
     const afterResendMs = waitMs('after_resend');
     const afterBackMs = waitMs('after_back');
+    let currentRange = rangeDisplay;
 
-    // Stage 1: ensure we are on autodesk-form-1 without reloading the page.
-    await waitForStage(view, 'form1', stop, 120_000);
+    const ensureOnForm1 = async () => {
+      const onForm2 = await view.evaluate<boolean>(IS_ON_FORM2).catch(() => false);
+      if (onForm2) {
+        await log('Currently on Form 2; clicking Back to return to Form 1');
+        await clickWhenReady(view, CLICK_BACK, 'Back', stop, 15_000);
+        await stepPause(afterBackMs);
+      }
+      await waitForStage(view, 'form1', stop, 120_000);
+    };
 
-    await selectCountryCode(view, '#schema-form-phoneCountryCode', number, stop, log);
-    await stepPause(actionPauseMs);
-    await fillPhoneNumber(view, '#schema-form-phone', number.national, log);
-    await stepPause(actionPauseMs);
+    const submitForm1AndOpenForm2 = async (activeNumber: NumberInfo) => {
+      await ensureOnForm1();
 
-    await clickWhenReady(view, CLICK_FORM1_SUBMIT, 'Complete to submit', stop, 15_000);
-    await log('Complete to submit clicked');
-    await stepPause(afterForm1SubmitMs);
+      await selectCountryCode(view, '#schema-form-phoneCountryCode', activeNumber, stop, log);
+      await stepPause(actionPauseMs);
+      await fillPhoneNumber(view, '#schema-form-phone', activeNumber.national, log);
+      await stepPause(actionPauseMs);
 
-    // Stage 2: wait for autodesk-form-2 and press Send security code.
-    await waitForStage(view, 'form2', stop, 90_000);
-    await clickWhenReady(view, CLICK_SEND_CODE, 'Send security code', stop, 15_000);
-    await log(`Send security code clicked for ${number.phone}`);
+      await clickWhenReady(view, CLICK_FORM1_SUBMIT, 'Complete to submit', stop, 15_000);
+      await log('Complete to submit clicked');
+      await stepPause(afterForm1SubmitMs);
 
-    // Retry loop on Form 2 until we reach the success stage.
-    while (!stop()) {
-      await sleepStoppable(afterSendCodeClickMs, stop);
+      await waitForStage(view, 'form2', stop, 90_000);
+      await clickWhenReady(view, CLICK_SEND_CODE, 'Send security code', stop, 15_000);
+      await log(`Send security code clicked for ${activeNumber.phone}`);
+    };
 
-      const outcomeDeadline = Date.now() + 30_000;
-      let outcome: 'success' | 'failed' | 'pending' = 'pending';
-      while (Date.now() < outcomeDeadline) {
+    try {
+      // Stage 1: ensure we are on autodesk-form-1 without reloading the page.
+      await submitForm1AndOpenForm2(number);
+
+      // Retry loop on Form 2 until we reach the success stage.
+      while (!stop()) {
+        await sleepStoppable(afterSendCodeClickMs, stop);
+
+        const outcomeDeadline = Date.now() + 30_000;
+        let outcome: 'success' | 'failed' | 'pending' = 'pending';
+        while (Date.now() < outcomeDeadline) {
+          if (stop()) throw new Error('Stopped');
+          outcome = await view.evaluate<'success' | 'failed' | 'pending'>(DETECT_FORM2_OUTCOME);
+          if (outcome === 'success' || outcome === 'failed') break;
+          await sleep(300);
+        }
+
+        if (outcome === 'success') {
+          await log('Send security code succeeded');
+          break;
+        }
+
+        if (outcome === 'pending') {
+          throw new Error('Autodesk: timed out waiting for Send security code result');
+        }
+
+        await log('Send security code failed; trying another number');
+        const retryNumber = await getNextNumber();
         if (stop()) throw new Error('Stopped');
-        outcome = await view.evaluate<'success' | 'failed' | 'pending'>(DETECT_FORM2_OUTCOME);
-        if (outcome === 'success' || outcome === 'failed') break;
-        await sleep(300);
+
+        const nextRange = getCurrentRange?.() ?? currentRange;
+        const rangeRotated = nextRange !== currentRange;
+        currentRange = nextRange;
+
+        if (rangeRotated) {
+          await log(`Range rotated to ${currentRange} on Form 2; clicking Back to return to Form 1`);
+          await clickWhenReady(view, CLICK_BACK, 'Back', stop, 15_000);
+          await stepPause(afterBackMs);
+          await submitForm1AndOpenForm2(retryNumber);
+        } else {
+          await selectCountryCode(view, '#schema-form-phoneVerification-country', retryNumber, stop, log);
+          await stepPause(actionPauseMs);
+          await fillPhoneNumber(view, '#schema-form-phoneVerification-phone', retryNumber.national, log);
+          await stepPause(actionPauseMs);
+
+          await clickWhenReady(view, CLICK_SEND_CODE, 'Send security code', stop, 15_000);
+          await log(`Send security code clicked for ${retryNumber.phone}`);
+        }
       }
 
-      if (outcome === 'success') {
-        await log('Send security code succeeded');
-        break;
-      }
-
-      if (outcome === 'pending') {
-        throw new Error('Autodesk: timed out waiting for Send security code result');
-      }
-
-      await log("Send security code failed (We're unable to send a code to this number.); trying another number");
-      const retryNumber = await getNextNumber();
       if (stop()) throw new Error('Stopped');
 
-      await selectCountryCode(view, '#schema-form-phoneVerification-country', retryNumber, stop, log);
-      await stepPause(actionPauseMs);
-      await fillPhoneNumber(view, '#schema-form-phoneVerification-phone', retryNumber.national, log);
-      await stepPause(actionPauseMs);
+      // Stage 3 (Success): click Resend code two times with 1s delay between clicks.
+      await clickWhenReady(view, CLICK_RESEND_CODE, 'Resend code (1st)', stop, 10_000);
+      await log('Resend code clicked (1/2)');
+      await stepPause(resendDelayMs);
 
-      await clickWhenReady(view, CLICK_SEND_CODE, 'Send security code', stop, 15_000);
-      await log(`Send security code clicked for ${retryNumber.phone}`);
+      await clickWhenReady(view, CLICK_RESEND_CODE, 'Resend code (2nd)', stop, 10_000);
+      await log('Resend code clicked (2/2)');
+      await stepPause(afterResendMs);
+
+      // Return to Form 1 via Back button for the next round.
+      await clickWhenReady(view, CLICK_BACK, 'Back', stop, 15_000);
+      await log('Back button clicked; returning to form 1');
+      await stepPause(afterBackMs);
+
+      await waitForStage(view, 'form1', stop, 90_000);
+    } catch (err) {
+      if (!stop()) {
+        const onForm2 = await view.evaluate<boolean>(IS_ON_FORM2).catch(() => false);
+        if (onForm2) {
+          await log('Automation failed on Form 2; clicking Back to return to Form 1').catch(() => undefined);
+          await view.evaluate<boolean>(CLICK_BACK).catch(() => false);
+          await sleepStoppable(afterBackMs, stop).catch(() => undefined);
+        }
+      }
+      throw err;
     }
-
-    if (stop()) throw new Error('Stopped');
-
-    // Stage 3 (Success): click Resend code two times with 1s delay between clicks.
-    await clickWhenReady(view, CLICK_RESEND_CODE, 'Resend code (1st)', stop, 10_000);
-    await log('Resend code clicked (1/2)');
-    await stepPause(resendDelayMs);
-
-    await clickWhenReady(view, CLICK_RESEND_CODE, 'Resend code (2nd)', stop, 10_000);
-    await log('Resend code clicked (2/2)');
-    await stepPause(afterResendMs);
-
-    // Return to Form 1 via Back button for the next round.
-    await clickWhenReady(view, CLICK_BACK, 'Back', stop, 15_000);
-    await log('Back button clicked; returning to form 1');
-    await stepPause(afterBackMs);
-
-    await waitForStage(view, 'form1', stop, 90_000);
   },
 };

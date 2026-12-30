@@ -220,6 +220,9 @@ export default function ConfigTab({ onOpenSite }: Props) {
                     toSave[settingKey] = rangeIdsFor(key).join(",");
                 toSave[serviceRoundsKey(key)] = (toSave[serviceRoundsKey(key)] ?? "5").trim() || "5";
                 toSave[serviceResetEveryKey(key)] = (toSave[serviceResetEveryKey(key)] ?? "0").trim() || "0";
+                if (key === "autodesk") {
+                    toSave.service_rotate_numbers_autodesk = (toSave.service_rotate_numbers_autodesk ?? "5").trim() || "5";
+                }
             }
             await api.config.setMany(toSave);
             loadedSignature.current = signature(toSave);
@@ -382,6 +385,20 @@ export default function ConfigTab({ onOpenSite }: Props) {
                                                 onChange={(e) => set("facebook_live_range_enabled", e.target.checked ? "1" : "0")}
                                             />
                                             <span>Use live console range for each round</span>
+                                        </label>
+                                    )}
+                                    {key === "autodesk" && (
+                                        <label className="flex items-center gap-2 pl-1 text-xs text-muted-foreground">
+                                            <span>Rotate range after</span>
+                                            <input
+                                                type="number"
+                                                min={1}
+                                                className="w-14 rounded border border-border bg-background px-1 py-0.5 text-xs text-foreground"
+                                                value={draft.service_rotate_numbers_autodesk ?? "5"}
+                                                onChange={(e) => set("service_rotate_numbers_autodesk", e.target.value)}
+                                                title="Rotate to the next selected range after this many generated numbers"
+                                            />
+                                            <span>numbers</span>
                                         </label>
                                     )}
                                 </div>
