@@ -104,6 +104,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
 
   let fatalRetryCount = 0;
   let singleServiceMode = false;
+  let preserveSessionOnStop = false;
   while (!shouldStop) {
   try {
     const cfg = await getConfig();
@@ -129,6 +130,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
     const services = orderedKeys.map((key) => SERVICES[key]).filter(Boolean);
     if (!services.length) throw new Error('No automation services are available');
     singleServiceMode = services.length === 1;
+    preserveSessionOnStop = services.some((s) => Boolean(s.preserveSession));
 
     const ranges = await prisma.range.findMany({ where: { enabled: true }, orderBy: { sortOrder: 'asc' } });
     const fbLiveEnabled = ['1', 'true', 'yes', 'on'].includes((cfg.facebook_live_range_enabled || '').trim().toLowerCase());
@@ -227,8 +229,11 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
         };
 
         // Start this service batch from a clean form (or fresh session for per-round reset services).
+        // Services with preserveSession keep their existing logged-in page without reloading or resetting.
         const proxyEnabled = isProxyEnabled(cfg, service.key);
-        if (service.resetBrowserPerRound) {
+        if (service.preserveSession) {
+          await service.waitForStart?.(view, () => shouldStop, 90_000, proxyEnabled, (stepKey) => getWaitMs(cfg, service.key, stepKey, proxyEnabled));
+        } else if (service.resetBrowserPerRound) {
           await resetBrowserForRound(service, view, proxyEnabled, cfg);
         } else {
           await resetService(service, view, proxyEnabled, cfg);
@@ -247,7 +252,11 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
         const resetEveryRaw = cfg[serviceResetEveryKey(service.key)];
         const resetEveryDefault = service.resetBrowserPerRound ? 1 : 0;
         const resetEveryParsed = resetEveryRaw === undefined || resetEveryRaw.trim() === '' ? resetEveryDefault : nonNegativeInt(resetEveryRaw, resetEveryDefault);
-        const resetEvery = service.resetBrowserPerRound ? Math.max(1, resetEveryParsed) : resetEveryParsed;
+        const resetEvery = service.preserveSession
+          ? 0
+          : service.resetBrowserPerRound
+            ? Math.max(1, resetEveryParsed)
+            : resetEveryParsed;
         let roundsSinceReset = 0;
         let serviceFailedExhausted = false;
         for (let round = 0; round < serviceBatchSize; round++) {
@@ -259,24 +268,26 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
             const isRetry = roundRetries > 0;
             if (isRetry) {
               emit({ type: 'log', runId: 0, message: `${service.name}: retrying round ${round + 1}/${serviceBatchSize} (attempt ${roundRetries + 1}/${ROUND_MAX_RETRIES + 1})` });
-              try {
-                await resetBrowserViews({ includeTempMail: usesTempMail });
-                const proxyEnabledRetry = isProxyEnabled(cfg, service.key);
-                await wait(getWaitMs(cfg, '__engine', 'after_browser_reset', proxyEnabledRetry));
-                if (service.resetBrowserPerRound) {
-                  await resetBrowserForRound(service, view, proxyEnabledRetry, cfg);
-                } else {
-                  await resetService(service, view, proxyEnabledRetry, cfg);
+              if (!service.preserveSession) {
+                try {
+                  await resetBrowserViews({ includeTempMail: usesTempMail });
+                  const proxyEnabledRetry = isProxyEnabled(cfg, service.key);
+                  await wait(getWaitMs(cfg, '__engine', 'after_browser_reset', proxyEnabledRetry));
+                  if (service.resetBrowserPerRound) {
+                    await resetBrowserForRound(service, view, proxyEnabledRetry, cfg);
+                  } else {
+                    await resetService(service, view, proxyEnabledRetry, cfg);
+                  }
+                  if (usesTempMail) {
+                    await ensureTempMailAddress('retry');
+                  }
+                } catch (resetErr) {
+                  if (shouldStop) break;
+                  const rm = resetErr instanceof Error ? resetErr.message : String(resetErr);
+                  emit({ type: 'log', runId: 0, message: `${service.name}: retry reset failed: ${rm}` });
+                  roundRetries++;
+                  continue;
                 }
-                if (usesTempMail) {
-                  await ensureTempMailAddress('retry');
-                }
-              } catch (resetErr) {
-                if (shouldStop) break;
-                const rm = resetErr instanceof Error ? resetErr.message : String(resetErr);
-                emit({ type: 'log', runId: 0, message: `${service.name}: retry reset failed: ${rm}` });
-                roundRetries++;
-                continue;
               }
             }
 
@@ -524,6 +535,9 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
             emit({ type: 'log', runId: 0, message: `switched service tab to ${next.name} (${next.startUrl}); waiting ${Math.round(switchMs/1000)}s for page/captcha load` });
             await wait(switchMs);
             continue;
+          } else if (service.preserveSession) {
+            emit({ type: 'log', runId: 0, message: `${service.name}: exhausted retries; continuing without browser reset` });
+            continue;
           } else {
             emit({ type: 'log', runId: 0, message: `${service.name}: exhausted retries; resetting browser and restarting service` });
             emit({ type: 'focus', tab: 'service' });
@@ -537,8 +551,9 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
           }
         }
 
-        // After a service's batch, reset every embedded session before switching services.
-        if (!shouldStop) {
+        // After a service's batch, reset every embedded session before switching services,
+        // unless this is a single preserveSession service that should run continuously until stopped.
+        if (!shouldStop && !(services.length === 1 && service.preserveSession)) {
           const next = services[(services.indexOf(service) + 1) % services.length];
           emit({
             type: 'log',
@@ -565,14 +580,18 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
       break;
     }
     emit({ type: 'log', runId: 0, message: `automation: reloading tabs and restarting (${fatalRetryCount}/${singleServiceMode ? ROUND_MAX_RETRIES + 1 : '∞'})` });
-    await resetBrowserViews().catch(() => undefined);
+    if (!preserveSessionOnStop) {
+      await resetBrowserViews().catch(() => undefined);
+    }
     await wait(3000);
     continue;
   }
   break; // normal completion or manual stop
   } // while !shouldStop
 
-  await serviceView.reset().catch(() => undefined);
+  if (!preserveSessionOnStop) {
+    await serviceView.reset().catch(() => undefined);
+  }
   tempMail.closeAll();
   running = false;
   emit({ type: 'stage', stage: 'idle' });
