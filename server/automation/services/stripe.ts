@@ -1,11 +1,47 @@
 import type { AutomationService, ServiceView } from '../types';
+import type { NumberInfo } from '../../numbers/client';
+import { resolveCountryProfile } from '../countryProfile';
 import { waitForPage } from '../wait';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const pause = () => sleep(400);
+const digits = (value?: string) => (value || '').replace(/\D/g, '');
 
 const BASE_URL = 'https://dashboard.stripe.com/register';
 const DEFAULT_SETTINGS_URL = 'https://dashboard.stripe.com/settings';
+
+type PhoneTarget = {
+  iso: string;
+  country: string;
+  dial: string;
+  national: string;
+  full: string;
+};
+
+/** Stripe's phone modal has a separate country picker + a tel-national input. */
+function resolvePhoneTarget(number: NumberInfo): PhoneTarget {
+  const profile = resolveCountryProfile(number);
+  const full = (digits(number.full || number.phone) || '').replace(/^00/, '');
+  const nationalCandidate = digits(number.nationalFormat || number.national);
+  const dialFromApi = digits(number.dialCode);
+  const dial = dialFromApi
+    || (nationalCandidate && full.endsWith(nationalCandidate) && full.length > nationalCandidate.length
+      ? full.slice(0, full.length - nationalCandidate.length)
+      : '');
+
+  let national = nationalCandidate || (dial && full.startsWith(dial) ? full.slice(dial.length) : full);
+  if (dial && national.startsWith(dial) && full === national) {
+    national = national.slice(dial.length);
+  }
+
+  return {
+    iso: (number.countryCode || profile?.iso2 || '').trim().toUpperCase(),
+    country: (number.country || profile?.name || '').trim(),
+    dial,
+    national,
+    full: full ? `+${full}` : '',
+  };
+}
 
 type Stage =
   | 'register'
@@ -45,14 +81,21 @@ const DOC_HELPERS = `
     const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set || Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')?.set;
     if (setter) setter.call(el, value); else el.value = value;
   };
+  const inputEvent = (el, value, inputType) => {
+    if (typeof InputEvent !== 'undefined') {
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType }));
+    } else {
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  };
   const setVal = (el, value) => {
     if (!el) return false;
     el.focus?.();
     el.click?.();
     setNativeValue(el, '');
-    el.dispatchEvent(new Event('input', { bubbles: true }));
+    inputEvent(el, '', 'deleteContentBackward');
     setNativeValue(el, String(value));
-    el.dispatchEvent(new Event('input', { bubbles: true }));
+    inputEvent(el, String(value), 'insertText');
     el.dispatchEvent(new Event('change', { bubbles: true }));
     el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'a' }));
     el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
@@ -67,6 +110,17 @@ const DOC_HELPERS = `
       try { el.dispatchEvent(new Ctor(type, { bubbles: true, cancelable: true, view: window })); } catch {}
     }
     try { el.click?.(); } catch {}
+    return true;
+  };
+  // Single activation for toggles (country picker, checkboxes, modal actions):
+  // clickEl above fires a synthetic click AND el.click(), which double-toggles them.
+  const clickOnce = (el) => {
+    if (!el) return false;
+    el.scrollIntoView?.({ block: 'center' });
+    for (const type of ['pointerdown','mousedown','pointerup','mouseup','click']) {
+      const Ctor = type.startsWith('pointer') && typeof PointerEvent !== 'undefined' ? PointerEvent : MouseEvent;
+      try { el.dispatchEvent(new Ctor(type, { bubbles: true, cancelable: true, view: window })); } catch {}
+    }
     return true;
   };
   const enabled = (el) => !!el && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
@@ -191,11 +245,11 @@ const FILL_REGISTER = `(arg) => {
     || q('input[type="checkbox"]')[0];
   if (consent) {
     if (!consent.checked) {
-      clickEl(consent);
+      clickOnce(consent);
       // Some styled checkboxes only toggle via label/container.
       if (!consent.checked) {
         const label = consent.closest('label') || (consent.id ? document.querySelector('label[for="' + CSS.escape(consent.id) + '"]') : null);
-        if (label) clickEl(label);
+        if (label) clickOnce(label);
       }
       if (!consent.checked) {
         consent.checked = true;
@@ -214,7 +268,7 @@ const SUBMIT_REGISTER = `() => {
   const btn = byTestId('register-submit-button') || buttons().find((el) => /create account|sign up|continue/i.test(textOf(el)) && /submit|create/i.test((el.type||'') + ' ' + (el.getAttribute('data-testid')||'') + ' ' + textOf(el)));
   if (!btn) return { ok: false, reason: 'submit-not-found' };
   if (!enabled(btn)) return { ok: false, reason: 'submit-disabled' };
-  clickEl(btn);
+  clickOnce(btn);
   return { ok: true, text: textOf(btn).slice(0, 60) };
 }`;
 
@@ -230,7 +284,7 @@ const SUBMIT_BUSINESS = `() => {
   const btn = buttons().find((el) => /^continue$/i.test(textOf(el)) || /continue/i.test(el.getAttribute('data-db-analytics-name')||''));
   if (!btn) return { ok: false, reason: 'continue-not-found' };
   if (!enabled(btn)) return { ok: false, reason: 'continue-disabled' };
-  clickEl(btn);
+  clickOnce(btn);
   return { ok: true, text: textOf(btn).slice(0, 60) };
 }`;
 
@@ -399,15 +453,128 @@ const FILL_PHONE_CODE = `(code) => {
   return { ok: true, digits };
 }`;
 
+const OPEN_PHONE_COUNTRY = `() => {
+  ${DOC_HELPERS}
+  const dialog = q('[role="dialog"]')[0] || q('[class*="Dialog"]')[0] || document;
+  const flag = dialog.querySelector('[data-testid="flag-icon"][data-value]')
+    || document.querySelector('[data-testid="flag-icon"][data-value]');
+  const trigger = (flag && flag.closest('[role="button"], button, a'))
+    || dialog.querySelector('a[role="button"][aria-haspopup], button[aria-haspopup], [role="button"][aria-haspopup]')
+    || dialog.querySelector('[aria-label*="country" i][role="button"]');
+  if (!trigger) return { ok: false, reason: 'country-trigger-not-found' };
+  trigger.setAttribute('data-otp-country-trigger', '1');
+  const expanded = /true/.test(trigger.getAttribute('aria-expanded') || '');
+  const manyFlags = q('[data-testid="flag-icon"][data-value]').length > 1;
+  const alreadyOpen = expanded || manyFlags;
+  if (!alreadyOpen) clickOnce(trigger);
+  return {
+    ok: true,
+    alreadyOpen,
+    currentFlag: (flag?.getAttribute('data-value') || '').toUpperCase(),
+    currentDial: textOf(dialog.querySelector('[aria-label="Country calling code"]')),
+  };
+}`;
+
+const SELECT_PHONE_COUNTRY = `(arg) => {
+  ${DOC_HELPERS}
+  const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9+]+/g, ' ').trim();
+  const iso = String(arg.iso || '').trim().toUpperCase();
+  const countryName = String(arg.country || '').trim();
+  const dial = String(arg.dialCode || '').replace(/\\D/g, '');
+  const dialog = q('[role="dialog"]')[0] || q('[class*="Dialog"]')[0] || document;
+  const calling = textOf(dialog.querySelector('[aria-label="Country calling code"]'));
+  const triggerFlag = dialog.querySelector('[data-testid="flag-icon"][data-value]')
+    || document.querySelector('[data-testid="flag-icon"][data-value]');
+  const currentFlag = (triggerFlag?.getAttribute('data-value') || '').toUpperCase();
+  if (iso && currentFlag === iso && (!dial || calling.replace(/\\D/g, '') === dial)) {
+    return { ok: true, already: true, currentFlag, calling };
+  }
+  if (!iso && dial && calling.replace(/\\D/g, '') === dial) {
+    return { ok: true, already: true, currentFlag, calling };
+  }
+
+  const trigger = dialog.querySelector('[data-otp-country-trigger]') || document.querySelector('[data-otp-country-trigger]');
+  const optionFlags = () => q('[data-testid="flag-icon"][data-value]')
+    .filter((el) => el !== triggerFlag && !trigger?.contains(el));
+  const controls = trigger?.getAttribute('aria-controls');
+  const controlled = controls ? document.getElementById(controls) : null;
+
+  // Locate the smallest container holding the country list (Stripe renders its
+  // picker in a popover portal with generated class names).
+  let listScope = null;
+  const initialFlags = optionFlags();
+  if (initialFlags.length) {
+    let node = initialFlags[0].parentElement;
+    while (node && node !== document.body && !initialFlags.every((f) => node.contains(f))) {
+      node = node.parentElement;
+    }
+    if (node && node !== document.body) listScope = node;
+  }
+  const scope = controlled || listScope
+    || q('[role="listbox"], [role="menu"], [class*="Popover"], [class*="popover"]').filter((el) => !el.contains(trigger)).pop()
+    || document;
+
+  // Type the country name (or ISO/dial) into the picker's search field if present.
+  const search = Array.from(scope.querySelectorAll('input')).filter(visible)
+    .find((el) => el.type !== 'hidden' && el.type !== 'tel' && !el.disabled)
+    || q('input').find((el) => /search|country|find/i.test((el.getAttribute('placeholder')||'') + ' ' + (el.getAttribute('aria-label')||'')) && el !== dialog.querySelector('input[type="tel"]'));
+  const query = countryName || iso || (dial ? '+' + dial : '');
+  if (search && query) {
+    search.focus?.();
+    setNativeValue(search, '');
+    inputEvent(search, '', 'deleteContentBackward');
+    setNativeValue(search, query);
+    inputEvent(search, query, 'insertText');
+    search.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  // Re-read after typing so React has rendered the filtered country rows.
+  const fromFlags = optionFlags().map((flag) => {
+    const row = flag.closest('[role="option"], [role="menuitem"], li, [data-testid*="option" i], [class*="Option"], [class*="option"], [class*="Item"], [class*="item"], [role="button"], button, a')
+      || flag.parentElement?.parentElement || flag.parentElement;
+    return { el: row, text: textOf(row), value: (flag.getAttribute('data-value') || '').toUpperCase() };
+  });
+  const fallback = Array.from(scope.querySelectorAll('[role="option"], [role="menuitem"], li, [data-testid*="option" i]'))
+    .filter(visible)
+    .filter((el) => !el.contains(trigger) && el !== trigger)
+    .map((el) => ({ el, text: textOf(el), value: (el.getAttribute('data-value') || '').toUpperCase() }));
+  const options = (fromFlags.length ? fromFlags : fallback)
+    .filter((o, i, arr) => o.text.length > 0 && o.text.length < 140 && arr.findIndex((x) => x.el === o.el) === i);
+
+  const byIso = iso && options.find((o) => o.value === iso
+    || (o.value === '' && new RegExp('(^|[^a-z])' + iso.toLowerCase() + '([^a-z]|$)').test(norm(o.text))));
+  const byName = countryName && options.find((o) => norm(o.text).includes(norm(countryName)));
+  const byDial = dial && options.find((o) => norm(o.text).includes('+' + dial) || norm(o.text).includes('(' + dial + ')') || o.value === dial);
+  const match = byIso || byName || byDial;
+  if (!match) {
+    return { ok: false, reason: 'country-option-not-found', flagCount: initialFlags.length, scope: scope.tagName + '.' + String(scope.className || '').slice(0, 60), sample: options.slice(0, 12).map((o) => o.text + ' [' + o.value + ']') };
+  }
+  clickOnce(match.el);
+  return { ok: true, text: match.text.slice(0, 80), value: match.value };
+}`;
+
+const READ_PHONE_COUNTRY = `() => {
+  const dialog = document.querySelector('[role="dialog"]') || document;
+  const calling = dialog.querySelector('[aria-label="Country calling code"]');
+  const flag = dialog.querySelector('[data-testid="flag-icon"][data-value]');
+  return {
+    calling: ((calling && calling.textContent) || '').trim(),
+    flag: ((flag && flag.getAttribute('data-value')) || '').trim().toUpperCase(),
+  };
+}`;
+
 const FILL_PHONE_NUMBER = `(arg) => {
   ${DOC_HELPERS}
-  const inputs = q('input');
-  const phone = inputs.find((el) => {
+  const dialog = q('[role="dialog"]')[0] || q('[class*="Dialog"]')[0] || document;
+  const candidates = Array.from(dialog.querySelectorAll('input[type="tel"], input[autocomplete="tel-national"], input[aria-label*="phone" i]'));
+  const phone = candidates.find((el) => {
     const meta = (labelText(el) + ' ' + (el.getAttribute('aria-label')||'') + ' ' + (el.getAttribute('placeholder')||'') + ' ' + (el.getAttribute('autocomplete')||'') + ' ' + (el.getAttribute('name')||'')).toLowerCase();
-    return (el.type === 'tel' || /tel|phone/.test(el.getAttribute('inputmode')||'') || el.getAttribute('autocomplete') === 'tel-national') && /phone|mobile|number/.test(meta) && !/code|otp|verification/.test(meta);
-  }) || inputs.find((el) => el.type === 'tel' && (el.getAttribute('autocomplete')||'').includes('tel')) || inputs.find((el) => el.type === 'tel');
+    return /phone|mobile|number/.test(meta) && !/code|otp|verification/.test(meta);
+  })
+    || candidates.find((el) => (el.getAttribute('autocomplete')||'').includes('tel'))
+    || q('input[aria-label="Phone number"], input[autocomplete="tel-national"]')[0];
   if (!phone) return { ok: false, reason: 'phone-input-not-found' };
-  const ok = setVal(phone, arg.fullNumber);
+  const ok = setVal(phone, arg.nationalNumber);
   return { ok, value: phone.value || '' };
 }`;
 
@@ -418,7 +585,7 @@ const SUBMIT_PHONE_FORM = `() => {
   const btn = btns.find((el) => /submit|send code|continue|save|verify/i.test(textOf(el))) || btns.find((el) => /submit/i.test(el.getAttribute('data-db-analytics-name')||''));
   if (!btn) return { ok: false, reason: 'submit-not-found' };
   if (!enabled(btn)) return { ok: false, reason: 'submit-disabled', text: textOf(btn).slice(0, 40) };
-  clickEl(btn);
+  clickOnce(btn);
   return { ok: true, text: textOf(btn).slice(0, 60) };
 }`;
 
@@ -437,14 +604,14 @@ const CLICK_BACK_FROM_CODE = `() => {
 
 const CLOSE_PHONE_MODAL = `() => {
   ${DOC_HELPERS}
-  const dialog = q('[role="dialog"], [class*="Dialog"], [class*="Modal"], [aria-modal="true"]')[0];
+  const dialog = q('[role="dialog"]')[0] || q('[class*="Dialog"], [class*="Modal"], [aria-modal="true"]')[0];
   if (!dialog) return { ok: false, reason: 'phone-modal-not-found' };
   const btns = Array.from(dialog.querySelectorAll('button, [role="button"], a')).filter(visible);
   const close = btns.find((el) => /^(close|cancel)$/i.test(textOf(el))
     || /close|dismiss/i.test((el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('data-testid') || ''))
     || el.getAttribute('data-db-analytics-name') === 'close_button');
   if (!close) return { ok: false, reason: 'phone-modal-close-not-found' };
-  clickEl(close);
+  clickOnce(close);
   return { ok: true };
 }`;
 
@@ -457,10 +624,88 @@ const HAS_CONTACT_PHONE_VALUE = `() => {
 }`;
 
 const HAS_TOO_MANY_ATTEMPTS = `() => {
-  const alerts = Array.from(document.querySelectorAll('[role="alert"]'));
-  return alerts.some((alert) => (alert.innerText || alert.textContent || '').trim()
-    === 'Too many attempts. Please try again later.');
+  ${DOC_HELPERS}
+  const matches = (el) => /too many attempts/i.test(low(el));
+  if (q('[role="alert"], [aria-live="polite"], [aria-live="assertive"], [data-testid*="error" i], [class*="error" i]').some(matches)) return true;
+  const dialog = q('[role="dialog"]')[0] || document.body;
+  return matches(dialog);
 }`;
+
+const hasTooManyAttempts = (view: ServiceView) =>
+  view.evaluate<boolean>(HAS_TOO_MANY_ATTEMPTS).catch(() => false);
+
+async function fillStripePhoneModal(
+  view: ServiceView,
+  number: NumberInfo,
+  log: (message: string, data?: unknown) => Promise<void>,
+  maybePause: (stepKey: string) => Promise<void>,
+): Promise<PhoneTarget> {
+  const target = resolvePhoneTarget(number);
+  if (!target.national) throw new Error(`Stripe: no national number for ${number.phone}`);
+  await maybePause('before_phone_fill');
+  await log('stripe: preparing phone modal', { iso: target.iso, country: target.country, dial: target.dial, national: target.national });
+
+  // Stripe's phone dialog uses a separate country picker; set it before filling
+  // the tel-national input so Submit receives the right calling code.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const open = await view.evaluate<{ ok: boolean; alreadyOpen?: boolean; reason?: string }>(OPEN_PHONE_COUNTRY);
+    if (!open.ok) throw new Error(`Stripe: phone country picker not found (${open.reason || 'unknown'})`);
+    if (!open.alreadyOpen) await sleep(350);
+    const selected = await view.evaluate<{ ok: boolean; already?: boolean; reason?: string; text?: string; sample?: string[]; scope?: string; flagCount?: number }>(SELECT_PHONE_COUNTRY, {
+      iso: target.iso,
+      country: target.country,
+      dialCode: target.dial,
+    });
+    await sleep(250);
+    const actual = await view.evaluate<{ calling: string; flag: string }>(READ_PHONE_COUNTRY).catch(() => ({ calling: '', flag: '' }));
+    const dialOk = !target.dial || digits(actual.calling) === target.dial;
+    const isoOk = !target.iso || actual.flag === target.iso;
+    if (selected.ok && ((dialOk && isoOk) || (target.dial && dialOk) || (target.iso && isoOk))) {
+      if (!selected.already) {
+        await log('stripe: phone country selected', { iso: target.iso, flag: actual.flag, calling: actual.calling, option: selected.text });
+      }
+      break;
+    }
+    await log('stripe: phone country selection retry', {
+      attempt: attempt + 1,
+      reason: selected.reason,
+      sample: selected.sample,
+      scope: selected.scope,
+      flagCount: selected.flagCount,
+      expected: { iso: target.iso, dial: target.dial },
+      actual,
+    });
+    if (attempt === 4) throw new Error(`Stripe: could not select phone country ${target.iso || target.country} (+${target.dial})`);
+    await sleep(400);
+  }
+
+  const filled = await view.evaluate<{ ok: boolean; reason?: string; value?: string }>(FILL_PHONE_NUMBER, { nationalNumber: target.national });
+  if (!filled.ok) throw new Error(`Stripe: phone input not found (${filled.reason || 'unknown'})`);
+  await maybePause('before_phone_submit');
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const submitted = await view.evaluate<{ ok: boolean; reason?: string; text?: string }>(SUBMIT_PHONE_FORM);
+    if (submitted.ok) return target;
+    if (submitted.reason !== 'submit-disabled') throw new Error(`Stripe: phone submit failed (${submitted.reason || 'unknown'})`);
+    await sleep(250);
+  }
+  throw new Error('Stripe: phone submit stayed disabled');
+}
+
+async function closeAndReopenPhoneModal(
+  view: ServiceView,
+  stop: () => boolean,
+  maybePause: (stepKey: string) => Promise<void>,
+  log: (message: string, data?: unknown) => Promise<void>,
+) {
+  const close = await view.evaluate<{ ok: boolean; reason?: string }>(CLOSE_PHONE_MODAL);
+  if (!close.ok) throw new Error(`Stripe: could not close phone modal (${close.reason || 'unknown'})`);
+  await waitForAnyStage(view, ['personal'], stop, 30_000);
+  const reopen = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_ADD_CONTACT_PHONE);
+  if (!reopen.ok) throw new Error(`Stripe: could not reopen phone modal (${reopen.reason || 'unknown'})`);
+  await waitForAnyStage(view, ['phone_form'], stop, 30_000);
+  await log('stripe: phone modal closed and reopened for another number');
+  await maybePause('after_phone_submit_wait');
+}
 
 async function waitForAnyStage(view: ServiceView, stages: Stage[], stop: () => boolean, timeoutMs = 60_000): Promise<Stage> {
   const wanted = new Set(stages);
@@ -676,8 +921,12 @@ export const stripeService: AutomationService = {
 
     // Each attempt uses a fresh number. After two attempts, close/reopen the
     // modal for two more fresh numbers before restarting the sequence.
+    // A "Too many attempts" rate limit gets one modal close/reopen recovery
+    // with another number; if it repeats, fail the round so the engine restarts
+    // the whole flow from the beginning.
     const maxAttempts = 4;
     let currentNumber = ctx.number;
+    let rateLimitRecovered = false;
     const getFreshNumber = async () => {
       const fetchRetries = 5;
       for (let attempt = 1; attempt <= fetchRetries; attempt++) {
@@ -705,30 +954,20 @@ export const stripeService: AutomationService = {
       const full = number.full.startsWith('+') ? number.full : `+${number.full.replace(/\D/g, '')}`;
       await log(`stripe: submitting fresh phone number (attempt ${i + 1}/${maxAttempts})`, { full, country: number.country, countryCode: number.countryCode });
 
-      const submitPhone = async (attempt: number) => {
+      const submitPhone = async (attempt: number): Promise<'submitted' | 'rate_limited'> => {
         const current = await readStage(view);
         if (current !== 'phone_form') throw new Error(`Stripe: phone form unavailable for attempt ${attempt} (stage: ${current})`);
-        await maybePause('before_phone_fill');
-        const filled = await view.evaluate<{ ok: boolean; reason?: string }>(FILL_PHONE_NUMBER, { fullNumber: full });
-        if (!filled.ok) throw new Error(`Stripe: phone input not found (${filled.reason || 'unknown'})`);
-        await maybePause('before_phone_submit');
-        const submitted = await view.evaluate<{ ok: boolean; reason?: string; text?: string }>(SUBMIT_PHONE_FORM);
-        if (!submitted.ok) throw new Error(`Stripe: phone submit failed (${submitted.reason || 'unknown'})`);
-        await log(`stripe: phone submitted (attempt ${attempt}/4)`);
+        const target = await fillStripePhoneModal(view, number, log, maybePause);
+        await log(`stripe: phone submitted (attempt ${attempt}/${maxAttempts})`, { iso: target.iso, dial: target.dial, national: target.national });
         await sleep(2_000);
         if (stop()) throw new Error('Stopped');
-        if (await view.evaluate<boolean>(HAS_TOO_MANY_ATTEMPTS).catch(() => false)) {
-          await log('stripe: exact rate limit alert detected 2s after phone submission; restarting this round');
-          throw new Error('Stripe: Too many attempts. Please try again later.');
-        }
+        if (await hasTooManyAttempts(view)) return 'rate_limited';
         await waitForAnyStage(view, ['phone_code', 'personal', 'settings'], stop, 60_000).catch(() => undefined);
         await maybePause('after_phone_submit');
         await sleep(Math.max(0, waitMs('after_phone_submit_wait')));
         if (stop()) throw new Error('Stopped');
-        if (await view.evaluate<boolean>(HAS_TOO_MANY_ATTEMPTS).catch(() => false)) {
-          await log('stripe: rate limit alert detected after phone submission; restarting this round');
-          throw new Error('Stripe: Too many attempts. Please try again later.');
-        }
+        if (await hasTooManyAttempts(view)) return 'rate_limited';
+        return 'submitted';
       };
 
       const backToPhoneForm = async () => {
@@ -756,7 +995,20 @@ export const stripeService: AutomationService = {
         throw new Error(`Stripe: cannot return to phone form from ${current}`);
       };
 
-      await submitPhone(i + 1);
+      const outcome = await submitPhone(i + 1);
+      if (outcome === 'rate_limited') {
+        if (rateLimitRecovered) {
+          await log('stripe: too many attempts repeated after modal reopen; restarting flow from beginning');
+          throw new Error('Stripe: Too many attempts. Please try again later.');
+        }
+        rateLimitRecovered = true;
+        await log('stripe: too many attempts detected after phone submission; closing and reopening modal for another number');
+        await closeAndReopenPhoneModal(view, stop, maybePause, log);
+        await maybePause('before_next_phone_round');
+        currentNumber = await getFreshNumber();
+        i--; // retry this attempt slot with the fresh number
+        continue;
+      }
       // Always use Back on the code screen after a number submission. For
       // attempts 2 and 4, close the phone modal only after Back returns to the
       // number form.
