@@ -92,7 +92,7 @@ export default function AutomationTab() {
               { label: 'Email', value: current?.email, breakAll: true },
             ].map((item) => (
               <div key={item.label} className="rounded-lg border border-border/70 bg-background px-3 py-2">
-                <dt className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{item.label}</dt>
+                <dt className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">{item.label}</dt>
                 <dd className={`mt-0.5 text-sm font-medium ${item.mono ? 'font-mono' : ''} ${item.breakAll ? 'break-all' : ''}`}>
                   {item.value ?? '—'}
                 </dd>
@@ -131,7 +131,7 @@ export default function AutomationTab() {
       <Card title="Recent runs">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-border text-[11px] uppercase tracking-wider text-muted-foreground">
+            <thead className="border-b border-border text-2xs uppercase tracking-wider text-muted-foreground">
               <tr>
                 <th className="py-2 pr-3">#</th>
                 <th className="py-2 pr-3">Range</th>

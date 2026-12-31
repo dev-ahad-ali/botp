@@ -132,6 +132,14 @@
   --font-mono: var(--font-mono);
   --font-serif: var(--font-serif);
 
+  --text-2xs: calc(0.6875rem + 2px);
+  --text-xs: calc(0.75rem + 2px);
+  --text-xs--line-height: calc(1rem + 2px);
+  --text-sm: calc(0.875rem + 2px);
+  --text-sm--line-height: calc(1.25rem + 2px);
+  --text-base: calc(1rem + 2px);
+  --text-base--line-height: calc(1.5rem + 2px);
+
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -159,7 +167,7 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background font-sans text-foreground;
+    @apply bg-background font-sans text-base text-foreground;
     letter-spacing: var(--tracking-normal);
   }
 }

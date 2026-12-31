@@ -60,7 +60,7 @@ export default function ServiceTab({ active }: { active: boolean }) {
             Reset to signup
           </Button>
         </div>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-2xs text-muted-foreground">
           The page stays mounted between tabs. Session-preserving services (like Autodesk) continue from your prepared page without reloading.
         </p>
       </div>

@@ -110,7 +110,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
     <label className="block space-y-1.5 text-xs">
       <span className="font-medium text-muted-foreground">{label}</span>
       {children}
-      {hint && <span className="block text-[11px] text-muted-foreground">{hint}</span>}
+      {hint && <span className="block text-2xs text-muted-foreground">{hint}</span>}
     </label>
   );
 }

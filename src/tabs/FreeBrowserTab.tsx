@@ -40,7 +40,7 @@ export default function FreeBrowserTab({ active }: { active: boolean }) {
           <Input value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go()} placeholder="https://" className="font-mono text-xs" />
           <Button className="py-1.5 text-xs" onClick={() => go()}>Go</Button>
         </div>
-        <p className="text-[11px] text-muted-foreground">The page stays loaded when you switch tabs.</p>
+        <p className="text-2xs text-muted-foreground">The page stays loaded when you switch tabs.</p>
       </div>
     </div>
   );

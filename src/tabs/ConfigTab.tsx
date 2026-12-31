@@ -432,7 +432,7 @@ export default function ConfigTab({ onOpenSite }: Props) {
                             <div className={cn("text-xs font-semibold", active ? "text-primary" : "text-foreground")}>
                                 {item.label}
                             </div>
-                            <div className="mt-0.5 line-clamp-1 text-[11px] text-muted-foreground">
+                            <div className="mt-0.5 line-clamp-1 text-2xs text-muted-foreground">
                                 {item.hint}
                             </div>
                         </button>
@@ -670,7 +670,7 @@ export default function ConfigTab({ onOpenSite }: Props) {
                                                 <div className={cn("text-xs font-semibold", selected && "text-primary")}>
                                                     {m.label}
                                                 </div>
-                                                <div className="mt-0.5 text-[11px] text-muted-foreground">{m.sub}</div>
+                                                <div className="mt-0.5 text-2xs text-muted-foreground">{m.sub}</div>
                                             </button>
                                         );
                                     })}
@@ -702,7 +702,7 @@ export default function ConfigTab({ onOpenSite }: Props) {
                                                 <div className={cn("text-xs font-semibold", selected && "text-primary")}>
                                                     {style.label}
                                                 </div>
-                                                <div className="mt-0.5 text-[11px] text-muted-foreground">{style.desc}</div>
+                                                <div className="mt-0.5 text-2xs text-muted-foreground">{style.desc}</div>
                                             </button>
                                         );
                                     })}
@@ -718,7 +718,7 @@ export default function ConfigTab({ onOpenSite }: Props) {
                                         <div className="text-xs font-semibold text-foreground">
                                             Country categories for {activeServiceName}
                                         </div>
-                                        <p className="text-[11px] text-muted-foreground">
+                                        <p className="text-2xs text-muted-foreground">
                                             Select one or more countries to auto-rotate across all saved ranges in those countries.
                                         </p>
                                     </div>
@@ -907,7 +907,7 @@ export default function ConfigTab({ onOpenSite }: Props) {
                                 Add range
                             </Button>
                         </div>
-                        <p className="mt-1.5 text-[11px] text-muted-foreground">
+                        <p className="mt-1.5 text-2xs text-muted-foreground">
                             Country is auto-detected from the prefix; type in the second field to override it.
                         </p>
                     </Card>
@@ -943,7 +943,7 @@ export default function ConfigTab({ onOpenSite }: Props) {
 
                     {currentWaitDef && (
                         <div className="rounded-lg border border-border bg-background p-3.5">
-                            <div className="mb-2 grid grid-cols-[minmax(0,1fr)_100px_100px] gap-2 px-1 text-[11px] font-medium text-muted-foreground">
+                            <div className="mb-2 grid grid-cols-[minmax(0,1fr)_100px_100px] gap-2 px-1 text-2xs font-medium text-muted-foreground">
                                 <span>Step</span>
                                 <span>Env ON (s)</span>
                                 <span>Env OFF (s)</span>
@@ -963,7 +963,7 @@ export default function ConfigTab({ onOpenSite }: Props) {
                                                 <div className="truncate text-xs font-medium" title={step.label}>
                                                     {step.label}
                                                 </div>
-                                                <div className="text-[11px] text-muted-foreground">
+                                                <div className="text-2xs text-muted-foreground">
                                                     default: {envDefault}s / {noEnvDefault}s
                                                 </div>
                                             </div>
@@ -1025,7 +1025,7 @@ export default function ConfigTab({ onOpenSite }: Props) {
                                     </label>
                                 ))}
                             </div>
-                            <p className="mt-2 text-[11px] text-muted-foreground">
+                            <p className="mt-2 text-2xs text-muted-foreground">
                                 {envNoServices
                                     ? "Disabled for all services."
                                     : envAllServices
