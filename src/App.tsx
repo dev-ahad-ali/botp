@@ -107,7 +107,7 @@ export default function App() {
         <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-muted-foreground">
           Theme
           <Select
-            className="w-auto text-xs"
+            className="w-auto cursor-pointer appearance-none text-xs"
             value={theme}
             options={[
               { value: 'system', label: 'System' },
