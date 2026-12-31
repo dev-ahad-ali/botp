@@ -1,5 +1,5 @@
 appId: com.prototype.twilio-automation
-productName: Twilio Automation
+productName: OTP Automation
 directories:
   output: dist
 files:

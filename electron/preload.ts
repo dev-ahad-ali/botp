@@ -2,6 +2,18 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { Api } from '../src/lib/ipc';
 
 const api: Api = {
+  windowControls: {
+    openMenu: (x, y) => ipcRenderer.invoke('window:openMenu', x, y),
+    minimize: () => ipcRenderer.invoke('window:minimize'),
+    toggleMaximize: () => ipcRenderer.invoke('window:toggleMaximize'),
+    close: () => ipcRenderer.send('window:close'),
+    isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+    onMaximized: (cb) => {
+      const listener = (_e: unknown, maximized: boolean) => cb(maximized);
+      ipcRenderer.on('window:maximized', listener);
+      return () => ipcRenderer.removeListener('window:maximized', listener);
+    },
+  },
   config: {
     get: () => ipcRenderer.invoke('config:get'),
     set: (key, value) => ipcRenderer.invoke('config:set', key, value),

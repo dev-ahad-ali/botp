@@ -51,6 +51,14 @@ export type NordVpnState = {
 export type NordCountry = { name: string; code: string };
 
 export type Api = {
+  windowControls: {
+    openMenu: (x: number, y: number) => Promise<void>;
+    minimize: () => Promise<void>;
+    toggleMaximize: () => Promise<void>;
+    close: () => void;
+    isMaximized: () => Promise<boolean>;
+    onMaximized: (cb: (maximized: boolean) => void) => () => void;
+  };
   config: {
     get: () => Promise<Record<string, string>>;
     set: (key: string, value: string) => Promise<unknown>;

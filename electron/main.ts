@@ -1,4 +1,5 @@
-import { app, BrowserWindow, ipcMain, Notification } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, Notification } from 'electron';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 // Disable WebAuthn/passkey at the Chromium feature level so no page can trigger the
@@ -25,6 +26,15 @@ import {
   requestGlobalAutomationStop,
   startSharedAutomationSync,
 } from './sharedAutomation';
+
+// Keep Chromium's existing profile, including browser sessions and renderer preferences.
+const appData = app.getPath('appData');
+const packagedLegacyProfile = path.join(appData, 'Twilio Automation');
+const legacyProfile = app.isPackaged && existsSync(packagedLegacyProfile)
+  ? packagedLegacyProfile
+  : path.join(appData, 'twilio-automation');
+app.setPath('userData', legacyProfile);
+app.setName('OTP Automation');
 
 let win: BrowserWindow | null = null;
 let automationStarting = false;
@@ -208,12 +218,19 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1400,
     height: 900,
+    title: 'OTP Automation',
+    frame: false,
     webPreferences: {
       preload: path.join(__dirname, '../preload/preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
+  if (process.platform !== 'darwin') win.setMenuBarVisibility(false);
+  const window = win;
+  const sendMaximized = () => window.webContents.send('window:maximized', window.isMaximized());
+  window.on('maximize', sendMaximized);
+  window.on('unmaximize', sendMaximized);
 
   const url = process.env.ELECTRON_RENDERER_URL ?? `file://${path.join(__dirname, '../renderer/index.html')}`;
   void win.loadURL(url);
@@ -225,6 +242,31 @@ function createWindow() {
 }
 
 function registerIpc() {
+  ipcMain.handle('window:openMenu', (event, x: number, y: number) => {
+    const window = win;
+    if (!window || event.sender !== window.webContents || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    const menu = Menu.getApplicationMenu();
+    if (!menu) return;
+    const zoom = event.sender.getZoomFactor();
+    return new Promise<void>((resolve) => {
+      menu.popup({ window, x: Math.round(x * zoom), y: Math.round(y * zoom), callback: resolve });
+    });
+  });
+  ipcMain.handle('window:minimize', (event) => {
+    if (win && event.sender === win.webContents) win.minimize();
+  });
+  ipcMain.handle('window:toggleMaximize', (event) => {
+    if (!win || event.sender !== win.webContents) return;
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+  });
+  ipcMain.on('window:close', (event) => {
+    if (win && event.sender === win.webContents) win.close();
+  });
+  ipcMain.handle('window:isMaximized', (event) =>
+    !!win && event.sender === win.webContents && win.isMaximized(),
+  );
+
   ipcMain.handle('config:get', () => getConfig());
   ipcMain.handle('config:set', async (_e, key: string, value: string) => {
     const row = await setConfig(key, value);
@@ -377,6 +419,9 @@ app.whenReady().then(async () => {
   await nordVpn.registerNordVpnAppInstance().catch((error) => console.error('[nordvpn] instance registration failed', error));
   registerIpc();
   createWindow();
+  app.on('activate', () => {
+    if (!win && !quitCleanupStarted) createWindow();
+  });
   stopSharedSync = startSharedAutomationSync({
     onEvent: (event) => {
       win?.webContents.send('automation:event', event);

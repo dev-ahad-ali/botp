@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
-import { Badge, Button, Tabs } from './components/ui';
+import { Badge, Button, Select, Tabs } from './components/ui';
+import TitleBar from './components/TitleBar';
 import { api, type AutomationEvent } from './lib/ipc';
 import { useAppStore } from './store/appStore';
 import AutomationTab from './tabs/AutomationTab';
@@ -10,6 +11,7 @@ import TempMailSiteTab from './tabs/TempMailSiteTab';
 import VpnTab from './tabs/VpnTab';
 
 const themeStorageKey = 'otp-automation-theme';
+type ThemePreference = 'system' | 'light' | 'dark';
 
 const tabs = [
   { id: 'config', label: 'Configuration' },
@@ -30,17 +32,22 @@ export default function App() {
   const running = useAppStore((s) => s.running);
   const stage = useAppStore((s) => s.stage);
   const [resetting, setResetting] = useState(false);
-  const [isDark, setIsDark] = useState(() => localStorage.getItem(themeStorageKey) !== 'light');
+  const [theme, setTheme] = useState<ThemePreference>(() => {
+    const saved = localStorage.getItem(themeStorageKey);
+    return saved === 'light' || saved === 'dark' ? saved : 'system';
+  });
 
   useLayoutEffect(() => {
-    document.documentElement.classList.toggle('dark', isDark);
-  }, [isDark]);
-
-  const toggleTheme = () => {
-    const nextIsDark = !isDark;
-    setIsDark(nextIsDark);
-    localStorage.setItem(themeStorageKey, nextIsDark ? 'dark' : 'light');
-  };
+    const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+    const applyTheme = () => {
+      document.documentElement.classList.toggle('dark', theme === 'dark' || (theme === 'system' && systemTheme.matches));
+    };
+    applyTheme();
+    if (theme === 'system') {
+      systemTheme.addEventListener('change', applyTheme);
+      return () => systemTheme.removeEventListener('change', applyTheme);
+    }
+  }, [theme]);
 
   const resetBrowser = async () => {
     setResetting(true);
@@ -75,32 +82,48 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col bg-background text-foreground">
-      <header className="flex shrink-0 items-start justify-between gap-2 border-b border-border bg-card px-3 py-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="mr-2 text-sm font-semibold">OTP Automation</h1>
-          <Button className="px-3 py-1 text-xs" onClick={() => void api.automation.start()} disabled={running || resetting}>Start all</Button>
-          <Button className="px-3 py-1 text-xs" variant="destructive" onClick={() => void api.automation.stop()} disabled={!running}>Stop all</Button>
-          <Button className="px-3 py-1 text-xs" variant="outline" onClick={() => void resetBrowser()} disabled={resetting}>
-            {resetting ? 'Resetting…' : 'Reset Browser'}
-          </Button>
-          <Badge tone={running ? 'green' : 'slate'}>{running ? 'running' : 'idle'}</Badge>
-          {stage !== 'idle' && <Badge tone="amber">{stage}</Badge>}
+      <TitleBar />
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-5 py-2.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button className="px-3 py-1.5 text-xs" onClick={() => void api.automation.start()} disabled={running || resetting}>
+              Start all
+            </Button>
+            <Button className="px-3 py-1.5 text-xs" variant="destructive" onClick={() => void api.automation.stop()} disabled={!running}>
+              Stop all
+            </Button>
+            <Button className="px-3 py-1.5 text-xs" variant="outline" onClick={() => void resetBrowser()} disabled={resetting}>
+              {resetting ? 'Resetting…' : 'Reset Browser'}
+            </Button>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Badge tone={running ? 'green' : 'slate'}>
+              <span className={`size-1.5 rounded-full ${running ? 'animate-pulse bg-emerald-500' : 'bg-muted-foreground/60'}`} />
+              {running ? 'Running' : 'Idle'}
+            </Badge>
+            {stage !== 'idle' && <Badge tone="amber">{stage}</Badge>}
+          </div>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={isDark}
-          className="group flex shrink-0 items-center gap-2 rounded-md px-2 py-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          onClick={toggleTheme}
-        >
-          Dark mode
-          <span aria-hidden="true" className="inline-flex h-5 w-9 items-center rounded-full border border-muted-foreground bg-muted p-0.5 group-aria-checked:border-primary group-aria-checked:bg-primary">
-            <span className="size-3.5 rounded-full bg-muted-foreground motion-safe:transition-transform group-aria-checked:translate-x-4 group-aria-checked:bg-primary-foreground" />
-          </span>
-        </button>
+        <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-muted-foreground">
+          Theme
+          <Select
+            className="w-auto text-xs"
+            value={theme}
+            options={[
+              { value: 'system', label: 'System' },
+              { value: 'light', label: 'Light' },
+              { value: 'dark', label: 'Dark' },
+            ]}
+            onChange={(event) => {
+              const preference = event.target.value as ThemePreference;
+              setTheme(preference);
+              localStorage.setItem(themeStorageKey, preference);
+            }}
+          />
+        </label>
       </header>
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
-      <main className="min-h-0 flex-1 overflow-hidden p-6">
+      <main className="min-h-0 flex-1 overflow-hidden p-5">
         <Pane active={tab === 'config'}><ConfigTab onOpenSite={() => setTab('tempsite')} /></Pane>
         <Pane active={tab === 'automation'}><AutomationTab /></Pane>
         <Pane active={tab === 'service'}><ServiceTab active={tab === 'service'} /></Pane>

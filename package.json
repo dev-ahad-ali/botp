@@ -1,9 +1,9 @@
 {
-  "name": "twilio-automation",
+  "name": "otp-automation",
   "version": "0.1.0",
   "private": true,
   "main": "out/main/main.js",
-  "description": "Local desktop prototype for Twilio signup automation",
+  "description": "Desktop application for OTP automation",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
@@ -22,6 +22,9 @@
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
+    "@fontsource-variable/lora": "^6.0.2",
+    "@fontsource-variable/plus-jakarta-sans": "^6.0.2",
+    "@fontsource/ibm-plex-mono": "^6.0.2",
     "@prisma/client": "6.19.3",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
