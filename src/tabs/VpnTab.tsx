@@ -126,15 +126,21 @@ export default function VpnTab() {
   };
 
   return (
-    <div className="space-y-4">
-      <Card title="NordVPN">
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <Badge tone={!status.supported ? 'red' : status.connected ? 'green' : 'slate'}>
-            {!status.supported ? 'Unsupported platform' : status.connected ? `Connected${status.location ? ` · ${status.location}` : ''}` : 'Disconnected'}
-          </Badge>
-          <span className="text-sm text-muted-foreground">{status.server || (status.installed ? 'NordVPN app detected' : 'NordVPN app not detected')}</span>
-          <Button variant="outline" disabled={busy} onClick={() => void withBusy(refreshStatus)}>Refresh status</Button>
-        </div>
+    <div className="mx-auto max-w-6xl space-y-4 pb-6">
+      <Card
+        title="NordVPN"
+        description="System-wide VPN control shared across all open app instances."
+        actions={
+          <div className="flex items-center gap-2">
+            <Badge tone={!status.supported ? 'red' : status.connected ? 'green' : 'slate'}>
+              {!status.supported ? 'Unsupported platform' : status.connected ? `Connected${status.location ? ` · ${status.location}` : ''}` : 'Disconnected'}
+            </Badge>
+            <Button variant="outline" className="py-1.5 text-xs" disabled={busy} onClick={() => void withBusy(refreshStatus)}>
+              Refresh
+            </Button>
+          </div>
+        }
+      >
 
         {!status.supported ? <p className="text-sm text-destructive">NordVPN control is available on Windows and Linux.</p> : (
           <div className="grid gap-4 lg:grid-cols-2">

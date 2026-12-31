@@ -61,6 +61,24 @@ const parseIds = (value?: string) =>
     .filter((id) => Number.isFinite(id) && id > 0);
 
 const serviceRangesKey = (serviceKey: string) => `service_ranges_${serviceKey}`;
+const serviceRangeModeKey = (serviceKey: string) => `service_range_mode_${serviceKey}`;
+const serviceRangeCountriesKey = (serviceKey: string) => `service_range_countries_${serviceKey}`;
+const serviceRotationStyleKey = (serviceKey: string) => `service_rotation_style_${serviceKey}`;
+
+type RotationStyle = 'serial_start' | 'serial_end' | 'random';
+
+function parseRotationStyle(raw?: string): RotationStyle {
+  const v = (raw ?? '').trim().toLowerCase();
+  if (v === 'serial_end' || v === 'random') return v;
+  return 'serial_start';
+}
+
+function pickRandomRange(pool: Range[], excludeId?: number): Range {
+  if (pool.length <= 1) return pool[0];
+  const candidates = excludeId === undefined ? pool : pool.filter((r) => r.id !== excludeId);
+  const source = candidates.length ? candidates : pool;
+  return source[Math.floor(Math.random() * source.length)];
+}
 
 /** Returns the service view to its configured start URL and waits for the stage-1 form. */
 async function resetService(service: AutomationService, view: ServiceView, proxyEnabled: boolean, cfg: Record<string, string>) {
@@ -142,19 +160,45 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
       : [{ id: 0, display: 'live-console', prefix: '', country: '', enabled: true, sortOrder: 0, createdAt: new Date() } as Range];
 
     const legacyIds = parseIds(cfg.selected_range_ids || cfg.selected_range_id);
-    // Every service uses its own range assignment. A missing key inherits the legacy global
-    // selection; an explicit empty assignment (and "Rotate all" in the UI) means all ranges.
+    // Every service uses its own range assignment & rotation style.
+    // Modes: 'all' (all enabled ranges), 'country' (ranges matching selected countries), 'custom' (checked range IDs).
     const rotations = new Map<string, Range[]>();
+    const rotationStyles = new Map<string, RotationStyle>();
     for (const service of services) {
-      const key = serviceRangesKey(service.key);
-      const hasOwn = Object.prototype.hasOwnProperty.call(cfg, key);
-      const ids = hasOwn ? parseIds(cfg[key]) : legacyIds;
-      const picked = ids.length ? ranges.filter((range) => ids.includes(range.id)) : [];
-      rotations.set(service.key, picked.length ? picked : baseRanges);
+      const mode = (cfg[serviceRangeModeKey(service.key)] ?? '').trim().toLowerCase();
+      const style = parseRotationStyle(cfg[serviceRotationStyleKey(service.key)]);
+      rotationStyles.set(service.key, style);
+
+      let pool: Range[];
+      if (mode === 'country') {
+        const countries = (cfg[serviceRangeCountriesKey(service.key)] ?? '')
+          .split(',')
+          .map((c) => c.trim().toLowerCase())
+          .filter(Boolean);
+        if (!countries.length) {
+          throw new Error(`Select at least one country for ${service.name} in Configuration`);
+        }
+        const matched = ranges.filter((range) => countries.includes((range.country || '').trim().toLowerCase()));
+        if (!matched.length) {
+          throw new Error(`No enabled ranges found for ${service.name} in selected country (${countries.join(', ')})`);
+        }
+        pool = matched;
+      } else if (mode === 'all') {
+        pool = baseRanges;
+      } else {
+        const key = serviceRangesKey(service.key);
+        const hasOwn = Object.prototype.hasOwnProperty.call(cfg, key);
+        const ids = hasOwn ? parseIds(cfg[key]) : legacyIds;
+        const picked = ids.length ? ranges.filter((range) => ids.includes(range.id)) : [];
+        pool = picked.length ? picked : baseRanges;
+      }
+
+      rotations.set(service.key, style === 'serial_end' ? [...pool].reverse() : pool);
     }
     // Each service keeps its own rotation position across batches.
     const rangeIndex = new Map<string, number>(services.map((service) => [service.key, 0]));
     const rangeNumberCount = new Map<string, number>(services.map((service) => [service.key, 0]));
+    const activeRandomRange = new Map<string, Range>();
 
     const needsTempMail = services.some((service) => service.usesTempMail !== false);
     const tempProviders: NonNullable<Awaited<ReturnType<typeof getProvider>>>[] = [];
@@ -222,12 +266,13 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
 
         const usesTempMail = service.usesTempMail !== false;
         const rotation = rotations.get(service.key) ?? ranges;
+        const rotationStyle = rotationStyles.get(service.key) ?? 'serial_start';
         if (service.rotateRangeEveryNumbers && service.rotateRangeEveryNumbers > 0) {
           const rotateN = positiveInt(cfg[serviceRotateNumbersKey(service.key)], service.rotateRangeEveryNumbers);
           emit({
             type: 'log',
             runId: 0,
-            message: `${service.name}: rotating ${rotation.length} range(s) every ${rotateN} numbers (${rotation.map((r) => r.display).join(', ')})`,
+            message: `${service.name}: rotating ${rotation.length} range(s) every ${rotateN} numbers [${rotationStyle}] (${rotation.map((r) => r.display).join(', ')})`,
           });
         }
 
@@ -308,8 +353,18 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
             const rotateEveryNumbers = service.rotateRangeEveryNumbers && service.rotateRangeEveryNumbers > 0
               ? positiveInt(cfg[serviceRotateNumbersKey(service.key)], service.rotateRangeEveryNumbers)
               : 0;
-            const takeRangeForNumber = () => {
+            const takeRangeForNumber = (forceRotate = false) => {
               const count = rangeNumberCount.get(service.key) ?? 0;
+              if (rotationStyle === 'random') {
+                const prev = activeRandomRange.get(service.key);
+                const needsNew = !prev || forceRotate || count % rotateEveryNumbers === 0 || !rotation.some((r) => r.id === prev.id);
+                const chosen = needsNew ? pickRandomRange(rotation, prev?.id) : prev;
+                if (needsNew) activeRandomRange.set(service.key, chosen);
+                return {
+                  range: chosen,
+                  advance: () => { rangeNumberCount.set(service.key, count + 1); },
+                };
+              }
               const idx = Math.floor(count / rotateEveryNumbers) % rotation.length;
               return {
                 range: rotation[idx],
@@ -320,14 +375,19 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
             let selectedRange: Range;
             let advanceInitialNumber = () => {};
             if (rotateEveryNumbers > 0) {
-              if (isRetry && rotation.length > 1) {
+              const forceRotate = isRetry && rotation.length > 1;
+              if (forceRotate && rotationStyle !== 'random') {
                 const count = rangeNumberCount.get(service.key) ?? 0;
                 const nextBlockStart = (Math.floor(count / rotateEveryNumbers) + 1) * rotateEveryNumbers;
                 rangeNumberCount.set(service.key, nextBlockStart);
               }
-              const taken = takeRangeForNumber();
+              const taken = takeRangeForNumber(forceRotate);
               selectedRange = taken.range;
               advanceInitialNumber = taken.advance;
+            } else if (rotationStyle === 'random') {
+              const prev = activeRandomRange.get(service.key);
+              selectedRange = pickRandomRange(rotation, prev?.id);
+              activeRandomRange.set(service.key, selectedRange);
             } else {
               const index = rangeIndex.get(service.key) ?? 0;
               selectedRange = rotation[index % rotation.length];

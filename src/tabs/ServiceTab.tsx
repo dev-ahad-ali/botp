@@ -44,20 +44,24 @@ export default function ServiceTab({ active }: { active: boolean }) {
 
   return (
     <div className="h-[calc(100%-1.5rem)]">
-      <div ref={barRef} className="shrink-0 space-y-2 border-b border-border bg-card p-3">
+      <div ref={barRef} className="shrink-0 space-y-2.5 rounded-xl border border-border bg-card p-3.5 shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-lg font-semibold">Service</h1>
+          <h1 className="text-sm font-semibold tracking-tight">Service Browser</h1>
           <Badge>{service}</Badge>
           {stage !== 'idle' && <Badge tone="amber">{stage}</Badge>}
-          <span className="ml-auto text-xs text-muted-foreground">{message}</span>
+          {message && <span className="ml-auto text-xs text-muted-foreground">{message}</span>}
         </div>
         <div className="flex gap-2">
-          <Input value={url} readOnly placeholder="Service signup URL" />
-          <Button variant="outline" onClick={() => void api.serviceSite.reload()}>Reload</Button>
-          <Button variant="outline" onClick={() => void api.serviceSite.reset().catch((e) => setMessage(String(e)))}>Reset to signup</Button>
+          <Input value={url} readOnly placeholder="Service signup URL" className="font-mono text-xs" />
+          <Button variant="outline" className="shrink-0 py-1.5 text-xs" onClick={() => void api.serviceSite.reload()}>
+            Reload
+          </Button>
+          <Button variant="outline" className="shrink-0 py-1.5 text-xs" onClick={() => void api.serviceSite.reset().catch((e) => setMessage(String(e)))}>
+            Reset to signup
+          </Button>
         </div>
-        <p className="text-xs text-muted-foreground">
-          The page stays mounted between tabs. After each attempt the engine returns to the selected service&apos;s entry page and waits for form 1 before starting again.
+        <p className="text-[11px] text-muted-foreground">
+          The page stays mounted between tabs. Session-preserving services (like Autodesk) continue from your prepared page without reloading.
         </p>
       </div>
     </div>

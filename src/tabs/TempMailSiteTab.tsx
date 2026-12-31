@@ -73,35 +73,36 @@ export default function TempMailSiteTab({ active }: { active: boolean }) {
 
   return (
     <div className="h-[calc(100%-1.5rem)]">
-      <div ref={barRef} className="shrink-0 space-y-2 border-b border-border bg-card p-3">
+      <div ref={barRef} className="shrink-0 space-y-2.5 rounded-xl border border-border bg-card p-3.5 shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-lg font-semibold">Temp Mail Site</h1>
+          <h1 className="text-sm font-semibold tracking-tight">Temp Mail Site</h1>
           <Badge>Embedded</Badge>
           <Select
-            className="max-w-md"
+            className="max-w-md py-1.5 text-xs"
             value={selectedId ? String(selectedId) : ''}
             onChange={(e) => void openProvider(Number(e.target.value))}
             options={providers.map((p) => ({ value: String(p.id), label: `${p.name} — ${p.url}` }))}
           />
-          <span className="ml-auto text-xs text-muted-foreground">{message}</span>
+          {message && <span className="ml-auto text-xs text-muted-foreground">{message}</span>}
         </div>
         <div className="flex gap-2">
-          <Input value={url} readOnly placeholder="https://temp-mail.org/en/" />
-          <Button variant="outline" onClick={() => void api.tempSite.reload()}>Reload inbox</Button>
+          <Input value={url} readOnly placeholder="https://temp-mail.org/en/" className="font-mono text-xs" />
+          <Button variant="outline" className="shrink-0 py-1.5 text-xs" onClick={() => void api.tempSite.reload()}>
+            Reload inbox
+          </Button>
         </div>
-        <p className="text-xs text-muted-foreground">Navigation is limited to the configured inbox and verification messages opened by the automation.</p>
         <div className="grid gap-2 sm:grid-cols-2">
           <Field label="Extracted email">
-            <Input value={email} readOnly placeholder="—" />
+            <Input value={email} readOnly placeholder="—" className="py-1.5 text-xs" />
           </Field>
           <Field label="Extracted code">
-            <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Waiting for verification mail" />
+            <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Waiting for verification mail" className="py-1.5 text-xs" />
           </Field>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" onClick={() => void api.tempSite.copy().then(setEmail).catch((e) => setMessage(String(e)))}>Copy email</Button>
-          <Button variant="outline" onClick={() => void api.tempSite.regenerate().then(setEmail).catch((e) => setMessage(String(e)))}>New email</Button>
-          <Button variant="outline" onClick={() => void api.tempSite.delete().then(setEmail).catch((e) => setMessage(String(e)))}>Delete address</Button>
+          <Button variant="outline" className="py-1.5 text-xs" onClick={() => void api.tempSite.copy().then(setEmail).catch((e) => setMessage(String(e)))}>Copy email</Button>
+          <Button variant="outline" className="py-1.5 text-xs" onClick={() => void api.tempSite.regenerate().then(setEmail).catch((e) => setMessage(String(e)))}>New email</Button>
+          <Button variant="outline" className="py-1.5 text-xs" onClick={() => void api.tempSite.delete().then(setEmail).catch((e) => setMessage(String(e)))}>Delete address</Button>
         </div>
       </div>
     </div>

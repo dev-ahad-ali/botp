@@ -32,15 +32,15 @@ export default function FreeBrowserTab({ active }: { active: boolean }) {
 
   return (
     <div className="h-[calc(100%-1.5rem)]">
-      <div ref={barRef} className="flex h-[120px] shrink-0 flex-col justify-center gap-2 border-b border-border">
+      <div ref={barRef} className="flex shrink-0 flex-col justify-center gap-2 rounded-xl border border-border bg-card p-3.5 shadow-sm">
         <div className="flex gap-2">
-          <Button variant="outline" onClick={() => void api.freeBrowser.back()}>←</Button>
-          <Button variant="outline" onClick={() => void api.freeBrowser.forward()}>→</Button>
-          <Button variant="outline" onClick={() => void api.freeBrowser.reload()}>Reload</Button>
-          <Input value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go()} placeholder="https://" />
-          <Button onClick={() => go()}>Go</Button>
+          <Button variant="outline" className="py-1.5 text-xs" onClick={() => void api.freeBrowser.back()}>←</Button>
+          <Button variant="outline" className="py-1.5 text-xs" onClick={() => void api.freeBrowser.forward()}>→</Button>
+          <Button variant="outline" className="py-1.5 text-xs" onClick={() => void api.freeBrowser.reload()}>Reload</Button>
+          <Input value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go()} placeholder="https://" className="font-mono text-xs" />
+          <Button className="py-1.5 text-xs" onClick={() => go()}>Go</Button>
         </div>
-        <p className="text-xs text-muted-foreground">The page stays loaded when you switch tabs.</p>
+        <p className="text-[11px] text-muted-foreground">The page stays loaded when you switch tabs.</p>
       </div>
     </div>
   );

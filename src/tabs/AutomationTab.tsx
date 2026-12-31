@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Card } from '../components/ui';
 import { api, type AutomationEvent, type RunRow } from '../lib/ipc';
 import { useAppStore } from '../store/appStore';
@@ -13,6 +13,7 @@ export default function AutomationTab() {
   const [attempt, setAttempt] = useState(0);
   const [tempMail, setTempMail] = useState('Selected temp-mail site');
   const [rangeLabels, setRangeLabels] = useState<Record<number, string>>({});
+  const logBoxRef = useRef<HTMLDivElement>(null);
 
   const refreshRuns = useCallback(() => {
     void api.runs.list(20).then(setRuns).catch(() => undefined);
@@ -45,55 +46,120 @@ export default function AutomationTab() {
     return off;
   }, [refreshRuns]);
 
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={() => void api.automation.start()} disabled={running}>Start all</Button>
-        <Button variant="destructive" onClick={() => void api.automation.stop()} disabled={!running}>Stop all</Button>
-        <Badge tone={running ? 'green' : 'slate'}>{running ? 'running' : 'idle'}</Badge>
-        <span className="text-sm text-muted-foreground">Attempt: {attempt}</span>
-        <span className="ml-auto text-sm text-muted-foreground">Running with: {tempMail}</span>
-      </div>
+  useEffect(() => {
+    if (logBoxRef.current) {
+      logBoxRef.current.scrollTop = logBoxRef.current.scrollHeight;
+    }
+  }, [logs]);
 
-      <p className="text-sm text-muted-foreground">Start and Stop apply to every open app instance. Instances launched during a run join it, and all instances use the same saved configuration.</p>
+  const statusTone = (status: string): 'green' | 'red' | 'amber' | 'slate' => {
+    if (status === 'success') return 'green';
+    if (status === 'failed') return 'red';
+    if (status === 'running') return 'amber';
+    return 'slate';
+  };
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-4 pb-6">
+      <Card>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button onClick={() => void api.automation.start()} disabled={running}>Start all</Button>
+            <Button variant="destructive" onClick={() => void api.automation.stop()} disabled={!running}>Stop all</Button>
+            <Badge tone={running ? 'green' : 'slate'}>
+              <span className={`size-1.5 rounded-full ${running ? 'animate-pulse bg-emerald-500' : 'bg-muted-foreground/60'}`} />
+              {running ? 'Running' : 'Idle'}
+            </Badge>
+          </div>
+          <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+            <span>Attempt <strong className="text-foreground">{attempt}</strong></span>
+            <span>Temp-mail <strong className="text-foreground">{tempMail}</strong></span>
+          </div>
+        </div>
+        <p className="mt-3 text-xs text-muted-foreground">
+          Start and Stop apply to every open app instance. Instances launched during a run join it and share the same saved configuration.
+        </p>
+      </Card>
 
       <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
         <Card title="Current run">
-          <dl className="space-y-2 text-sm">
-            <div><dt className="text-muted-foreground">Service</dt><dd>{current?.service ?? '—'}</dd></div>
-            <div><dt className="text-muted-foreground">Range</dt><dd>{current?.range ?? '—'}</dd></div>
-            <div><dt className="text-muted-foreground">Adapter</dt><dd>{current?.pkg ?? '—'}</dd></div>
-            <div><dt className="text-muted-foreground">Phone</dt><dd>{current?.phone ?? '—'}</dd></div>
-            <div><dt className="text-muted-foreground">Email</dt><dd className="break-all">{current?.email ?? '—'}</dd></div>
+          <dl className="space-y-2.5 text-sm">
+            {[
+              { label: 'Service', value: current?.service },
+              { label: 'Range', value: current?.range, mono: true },
+              { label: 'Adapter', value: current?.pkg },
+              { label: 'Phone', value: current?.phone, mono: true },
+              { label: 'Email', value: current?.email, breakAll: true },
+            ].map((item) => (
+              <div key={item.label} className="rounded-lg border border-border/70 bg-background px-3 py-2">
+                <dt className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{item.label}</dt>
+                <dd className={`mt-0.5 text-sm font-medium ${item.mono ? 'font-mono' : ''} ${item.breakAll ? 'break-all' : ''}`}>
+                  {item.value ?? '—'}
+                </dd>
+              </div>
+            ))}
           </dl>
         </Card>
 
-        <Card title="Live log" className="min-h-80">
-          <div className="h-80 overflow-auto rounded-md bg-background p-3 font-mono text-xs leading-6 text-foreground">
-            {logs.length === 0 ? <p className="text-muted-foreground">No events yet.</p> : logs.map((line, i) => <div key={i}>{line}</div>)}
+        <Card
+          title="Live log"
+          actions={
+            logs.length > 0 ? (
+              <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => setLogs([])}>
+                Clear
+              </Button>
+            ) : undefined
+          }
+        >
+          <div
+            ref={logBoxRef}
+            className="h-80 overflow-auto rounded-lg border border-border bg-background p-3 font-mono text-xs leading-6 text-foreground"
+          >
+            {logs.length === 0 ? (
+              <p className="text-muted-foreground">No events yet.</p>
+            ) : (
+              logs.map((line, i) => (
+                <div key={i} className="border-b border-border/30 py-0.5 last:border-b-0">
+                  {line}
+                </div>
+              ))
+            )}
           </div>
         </Card>
       </div>
 
       <Card title="Recent runs">
-        <table className="w-full text-left text-sm">
-          <thead className="text-xs uppercase text-muted-foreground">
-            <tr><th className="py-2">#</th><th>Range</th><th>Service</th><th>Status</th><th>Started</th><th>Last log</th></tr>
-          </thead>
-          <tbody>
-            {runs.map((r) => (
-              <tr key={r.id} className="border-t border-border">
-                <td className="py-2">{r.id}</td>
-                <td>{r.rangeId ? rangeLabels[r.rangeId] ?? r.rangeId : '—'}</td>
-                <td>{r.serviceKey}</td>
-                <td>{r.status}</td>
-                <td>{new Date(r.startedAt).toLocaleString()}</td>
-                <td className="text-muted-foreground">{r.logs.at(-1)?.message ?? r.error ?? '—'}</td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-border text-[11px] uppercase tracking-wider text-muted-foreground">
+              <tr>
+                <th className="py-2 pr-3">#</th>
+                <th className="py-2 pr-3">Range</th>
+                <th className="py-2 pr-3">Service</th>
+                <th className="py-2 pr-3">Status</th>
+                <th className="py-2 pr-3">Started</th>
+                <th className="py-2">Last log</th>
               </tr>
-            ))}
-            {runs.length === 0 && <tr><td colSpan={6} className="py-3 text-muted-foreground">No runs yet.</td></tr>}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-border/60">
+              {runs.map((r) => (
+                <tr key={r.id} className="hover:bg-accent/30">
+                  <td className="py-2 pr-3 font-mono text-xs text-muted-foreground">{r.id}</td>
+                  <td className="py-2 pr-3 font-mono text-xs">{r.rangeId ? rangeLabels[r.rangeId] ?? r.rangeId : '—'}</td>
+                  <td className="py-2 pr-3 font-medium capitalize">{r.serviceKey}</td>
+                  <td className="py-2 pr-3"><Badge tone={statusTone(r.status)}>{r.status}</Badge></td>
+                  <td className="py-2 pr-3 text-xs text-muted-foreground">{new Date(r.startedAt).toLocaleString()}</td>
+                  <td className="max-w-xs truncate py-2 text-xs text-muted-foreground">{r.logs.at(-1)?.message ?? r.error ?? '—'}</td>
+                </tr>
+              ))}
+              {runs.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="py-4 text-center text-xs text-muted-foreground">No runs yet.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </Card>
     </div>
   );
