@@ -124,7 +124,17 @@ export default function App() {
       </header>
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
       <main className="min-h-0 flex-1 overflow-hidden p-5">
-        <Pane active={tab === 'config'}><ConfigTab onOpenSite={() => setTab('tempsite')} /></Pane>
+        <Pane active={tab === 'config'}>
+          <ConfigTab
+            onOpenSite={() => setTab('tempsite')}
+            onOpenService={(info) => {
+              const s = useAppStore.getState();
+              s.setService(info.service);
+              s.setServiceUrl(info.url);
+              s.setTab('service');
+            }}
+          />
+        </Pane>
         <Pane active={tab === 'automation'}><AutomationTab /></Pane>
         <Pane active={tab === 'service'}><ServiceTab active={tab === 'service'} /></Pane>
         <Pane active={tab === 'tempsite'}><TempMailSiteTab active={tab === 'tempsite'} /></Pane>

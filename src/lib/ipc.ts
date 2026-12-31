@@ -77,6 +77,7 @@ export type Api = {
   };
   services: { list: () => Promise<Service[]> };
   serviceSite: {
+    open: (key?: string) => Promise<{ service: string; url: string; key: string }>;
     resolve: () => Promise<{ service: string; url: string; key: string }>;
     reset: () => Promise<void>;
     attach: (url: string, top?: number) => Promise<void>;

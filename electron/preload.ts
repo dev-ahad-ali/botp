@@ -32,6 +32,7 @@ const api: Api = {
   },
   services: { list: () => ipcRenderer.invoke('services:list') },
   serviceSite: {
+    open: (key) => ipcRenderer.invoke('serviceSite:open', key),
     resolve: () => ipcRenderer.invoke('serviceSite:resolve'),
     reset: () => ipcRenderer.invoke('serviceSite:reset'),
     attach: (url, top) => ipcRenderer.invoke('serviceSite:attach', url, top),

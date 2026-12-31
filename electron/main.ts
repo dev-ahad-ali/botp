@@ -289,6 +289,23 @@ function registerIpc() {
   ipcMain.handle('ranges:setEnabled', (_e, id: number, enabled: boolean) => dbOps.setRangeEnabled(id, enabled));
 
   ipcMain.handle('services:list', () => dbOps.listServices());
+  ipcMain.handle('serviceSite:open', async (_e, key?: string) => {
+    let info: { service: string; url: string; key: string };
+    if (key) {
+      const services = await dbOps.listServices();
+      const service = services.find((s) => s.key === key);
+      if (!service) throw new Error(`Unknown service: ${key}`);
+      const startUrl = SERVICES[service.key]?.startUrl || serviceView.getStartUrl();
+      if (!startUrl) throw new Error(`No start URL configured for ${service.name}`);
+      info = { service: service.name, url: startUrl, key: service.key };
+    } else {
+      info = await selectedService();
+    }
+    serviceView.rememberStartUrl(info.url);
+    await serviceView.openSite(info.url);
+    win?.webContents.send('serviceSite:url', info.url);
+    return info;
+  });
   ipcMain.handle('serviceSite:resolve', () => selectedService());
   ipcMain.handle('serviceSite:reset', () => serviceView.reset());
   ipcMain.handle('serviceSite:attach', (_e, url: string, top?: number) => serviceView.attach(url, top));

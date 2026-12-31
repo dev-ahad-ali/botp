@@ -4,7 +4,10 @@ import { countryFromPrefix } from "../lib/countries";
 import { api, type Provider, type Range, type Service } from "../lib/ipc";
 import { SERVICE_WAIT_DEFS, getWaitDefaultSec, waitSettingKey } from "../lib/waitSteps";
 
-type Props = { onOpenSite?: () => void };
+type Props = {
+    onOpenSite?: () => void;
+    onOpenService?: (info: { service: string; url: string; key: string }) => void;
+};
 type ConfigSection = "services" | "ranges" | "waits" | "browser" | "smoke";
 type RangeMode = "all" | "country" | "custom";
 type RotationStyle = "serial_start" | "serial_end" | "random";
@@ -23,7 +26,7 @@ const ROTATION_STYLES: { value: RotationStyle; label: string; desc: string }[] =
     { value: "random", label: "Random", desc: "Random range on each rotation" },
 ];
 
-export default function ConfigTab({ onOpenSite }: Props) {
+export default function ConfigTab({ onOpenSite, onOpenService }: Props) {
     const [draft, setDraft] = useState<Record<string, string>>({});
     const [providers, setProviders] = useState<Provider[]>([]);
     const [ranges, setRanges] = useState<Range[]>([]);
@@ -334,6 +337,15 @@ export default function ConfigTab({ onOpenSite }: Props) {
         }
     };
 
+    const openServiceSite = async (key?: string) => {
+        try {
+            const info = await api.serviceSite.open(key);
+            onOpenService?.(info);
+        } catch (e) {
+            setMessage(String(e));
+        }
+    };
+
     const addRange = async () => {
         try {
             const added = await api.ranges.add({ display: newRange, country: newCountry || undefined });
@@ -495,16 +507,25 @@ export default function ConfigTab({ onOpenSite }: Props) {
                         title="Active services"
                         description="Select one or more services to run in sequence."
                         className="lg:col-span-2"
+                        actions={
+                            <Button
+                                variant="outline"
+                                className="py-1.5 text-xs"
+                                onClick={() => void openServiceSite(selectedServiceKeys[0])}
+                            >
+                                Open site
+                            </Button>
+                        }
                     >
                         <div className="grid gap-3 md:grid-cols-2">
                             <div className="space-y-1.5 rounded-lg border border-border bg-background p-3">
                                 <div className="mb-1 text-xs font-medium text-muted-foreground">Enabled services</div>
                                 {services.map((s) => (
-                                    <label
+                                    <div
                                         key={s.key}
-                                        className="flex cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-accent/50"
+                                        className="flex items-center justify-between rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-accent/50"
                                     >
-                                        <span className="flex items-center gap-2.5">
+                                        <label className="flex flex-1 cursor-pointer items-center gap-2.5">
                                             <input
                                                 type="checkbox"
                                                 className="h-4 w-4 accent-primary"
@@ -512,9 +533,19 @@ export default function ConfigTab({ onOpenSite }: Props) {
                                                 onChange={() => toggleService(s.key)}
                                             />
                                             <span className="font-medium">{s.name}</span>
-                                        </span>
-                                        <Badge>{rangeSummaryLabel(s.key)}</Badge>
-                                    </label>
+                                        </label>
+                                        <div className="flex items-center gap-1.5">
+                                            <Badge>{rangeSummaryLabel(s.key)}</Badge>
+                                            <Button
+                                                variant="ghost"
+                                                className="px-1.5 py-0.5 text-2xs"
+                                                title={`Open ${s.name} site`}
+                                                onClick={() => void openServiceSite(s.key)}
+                                            >
+                                                Open site
+                                            </Button>
+                                        </div>
+                                    </div>
                                 ))}
                             </div>
 
