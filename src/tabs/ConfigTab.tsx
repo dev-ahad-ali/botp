@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Card, Field, Input, Select, cn } from "../components/ui";
 import { countryFromPrefix } from "../lib/countries";
-import { api, type Provider, type Range, type Service } from "../lib/ipc";
+import { api, type Provider, type Range, type Service, type SyncState } from "../lib/ipc";
 import { SERVICE_WAIT_DEFS, getWaitDefaultSec, waitSettingKey } from "../lib/waitSteps";
 
 type Props = {
@@ -42,23 +42,28 @@ export default function ConfigTab({ onOpenSite, onOpenService }: Props) {
     const [showSelectedCountriesOnly, setShowSelectedCountriesOnly] = useState(false);
     const [message, setMessage] = useState("");
     const [hasUnsaved, setHasUnsaved] = useState(false);
+    const [syncState, setSyncState] = useState<SyncState | null>(null);
     const dirty = useRef(false);
     const loadedSignature = useRef("");
+    const loadedGroupId = useRef("");
 
     const signature = (config: Record<string, string>) =>
         JSON.stringify(Object.entries(config).sort(([a], [b]) => a.localeCompare(b)));
 
     const load = async () => {
-        const [config, p, r, s] = await Promise.all([
+        const [config, state, p, r, s] = await Promise.all([
             api.config.get(),
+            api.sync.getState(),
             api.providers.list(),
             api.ranges.list(),
             api.services.list(),
         ]);
         loadedSignature.current = signature(config);
+        loadedGroupId.current = state.groupId;
         dirty.current = false;
         setHasUnsaved(false);
         setDraft(config);
+        setSyncState(state);
         setProviders(p.filter((x) => x.url));
         setRanges(r.filter((x) => x.enabled));
         setServices(s);
@@ -74,26 +79,34 @@ export default function ConfigTab({ onOpenSite, onOpenService }: Props) {
 
     useEffect(() => {
         void load().catch((e) => setMessage(String(e)));
+        const off = api.sync.onChange((state) => {
+            if (state.groupId !== loadedGroupId.current) void load().catch(() => undefined);
+        });
+        return off;
     }, []);
 
     useEffect(() => {
         const timer = setInterval(() => {
-            void Promise.all([api.providers.list(), api.ranges.list(), api.services.list()])
-                .then(([p, r, s]) => {
+            void Promise.all([api.providers.list(), api.ranges.list(), api.services.list(), api.sync.getState()])
+                .then(([p, r, s, state]) => {
                     setProviders(p.filter((item) => item.url));
                     setRanges(r.filter((item) => item.enabled));
                     setServices(s);
+                    if (state.groupId !== loadedGroupId.current) {
+                        void load().catch(() => undefined);
+                        return;
+                    }
+                    if (!dirty.current) {
+                        void api.config
+                            .get()
+                            .then((config) => {
+                                const nextSignature = signature(config);
+                                if (nextSignature !== loadedSignature.current) void load().catch(() => undefined);
+                            })
+                            .catch(() => undefined);
+                    }
                 })
                 .catch(() => undefined);
-            if (!dirty.current) {
-                void api.config
-                    .get()
-                    .then((config) => {
-                        const nextSignature = signature(config);
-                        if (nextSignature !== loadedSignature.current) void load().catch(() => undefined);
-                    })
-                    .catch(() => undefined);
-            }
         }, 2000);
         return () => clearInterval(timer);
     }, []);
@@ -419,6 +432,18 @@ export default function ConfigTab({ onOpenSite, onOpenService }: Props) {
             <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/95 px-4 py-3 shadow-sm backdrop-blur-xs">
                 <div className="flex flex-wrap items-center gap-2">
                     <h1 className="text-base font-semibold tracking-tight">Configuration</h1>
+                    {syncState && (
+                        <span title={syncState.syncEnabled
+                            ? "API, service, range, wait, and temp-mail settings are shared with synced instances"
+                            : "API, service, range, wait, and temp-mail settings apply only to this instance"}
+                        >
+                            <Badge tone={syncState.syncEnabled ? "slate" : "amber"}>
+                                {syncState.syncEnabled
+                                    ? (syncState.forcedGroup ? `Editing: ${syncState.groupId}` : "Editing: Shared group")
+                                    : "Editing: This instance only"}
+                            </Badge>
+                        </span>
+                    )}
                     {hasUnsaved && <Badge tone="amber">Unsaved changes</Badge>}
                     {message && (
                         <span className="rounded-md bg-muted px-2.5 py-1 text-xs text-foreground">

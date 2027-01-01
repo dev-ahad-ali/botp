@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { Badge, Button, Select, Tabs } from './components/ui';
 import TitleBar from './components/TitleBar';
-import { api, type AutomationEvent } from './lib/ipc';
+import { api, type AutomationEvent, type SyncState } from './lib/ipc';
 import { useAppStore } from './store/appStore';
 import AutomationTab from './tabs/AutomationTab';
 import ConfigTab from './tabs/ConfigTab';
@@ -32,6 +32,8 @@ export default function App() {
   const running = useAppStore((s) => s.running);
   const stage = useAppStore((s) => s.stage);
   const [resetting, setResetting] = useState(false);
+  const [syncState, setSyncState] = useState<SyncState | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
   const [theme, setTheme] = useState<ThemePreference>(() => {
     const saved = localStorage.getItem(themeStorageKey);
@@ -43,6 +45,8 @@ export default function App() {
       const raw = (cfg.system_notifications_enabled ?? '1').trim().toLowerCase();
       setNotificationsEnabled(!['0', 'false', 'no', 'off'].includes(raw));
     }).catch(() => undefined);
+    void api.sync.getState().then(setSyncState).catch(() => undefined);
+    return api.sync.onChange(setSyncState);
   }, []);
 
   useLayoutEffect(() => {
@@ -95,10 +99,10 @@ export default function App() {
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <Button className="px-3 py-1.5 text-xs" onClick={() => void api.automation.start()} disabled={running || resetting}>
-              Start all
+              {(syncState?.syncEnabled ?? true) ? 'Start all' : 'Start'}
             </Button>
             <Button className="px-3 py-1.5 text-xs" variant="destructive" onClick={() => void api.automation.stop()} disabled={!running}>
-              Stop all
+              {(syncState?.syncEnabled ?? true) ? 'Stop all' : 'Stop'}
             </Button>
             <Button className="px-3 py-1.5 text-xs" variant="outline" onClick={() => void resetBrowser()} disabled={resetting}>
               {resetting ? 'Resetting…' : 'Reset Browser'}
@@ -110,9 +114,30 @@ export default function App() {
               {running ? 'Running' : 'Idle'}
             </Badge>
             {stage !== 'idle' && <Badge tone="amber">{stage}</Badge>}
+            {syncState && (
+              <Badge tone={syncState.syncEnabled ? 'slate' : 'amber'}>
+                {syncState.syncEnabled
+                  ? (syncState.forcedGroup ? `Sync: ${syncState.groupId}` : 'Synced')
+                  : 'Independent'}
+              </Badge>
+            )}
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-4">
+          <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground" title="Run in sync with other instances that have Sync enabled">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-primary"
+              checked={syncState?.syncEnabled ?? true}
+              disabled={syncBusy || syncState === null}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setSyncBusy(true);
+                void api.sync.set(next).then(setSyncState).catch(() => undefined).finally(() => setSyncBusy(false));
+              }}
+            />
+            <span>Sync</span>
+          </label>
           <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground" title="Desktop notifications for automation failures">
             <input
               type="checkbox"
