@@ -95,8 +95,9 @@ const READ_PHONE_STATE = `() => {
   const input = document.querySelector('#telInput')
     || document.querySelector('input[type="tel"]')
     || document.querySelector('#mfaPhoneNumber');
-  const errorEls = q('.bm-validation__message.--error, .error, [class*="error"]');
-  const errorText = errorEls.map((el) => textOf(el)).join(' | ');
+  const errorText = Array.from(document.querySelectorAll('.bm-validation__message, .error, [class*="error"], [role="alert"]'))
+    .map((el) => textOf(el))
+    .join(' | ');
   const hasInvalid = /please enter a valid phone number|invalid phone|valid phone number/i.test(errorText)
     || /please enter a valid phone number|invalid phone|valid phone number/i.test((document.body?.innerText || ''));
   const btn = document.querySelector('#phoneSUSIVerificationControl_but_send_code')
@@ -197,34 +198,25 @@ export const bumrungradService: AutomationService = {
     await goToBase();
 
     while (!stop()) {
-      const fullNumber = fullPhoneNumber(currentNumber);
-      await log(`bumrungrad: entering full number: ${fullNumber}`);
+      const fullNumber = () => fullPhoneNumber(currentNumber);
+      await log(`bumrungrad: entering full number: ${fullNumber()}`);
 
       let accepted = false;
-      for (let attempt = 0; attempt < 5 && !stop(); attempt++) {
-        const filled = await view.evaluate<{ ok: boolean; reason?: string }>(FILL_PHONE, { phone: fullNumber });
+      for (let attempt = 0; attempt < 8 && !stop(); attempt++) {
+        const phone = fullNumber();
+        const filled = await view.evaluate<{ ok: boolean; reason?: string }>(FILL_PHONE, { phone });
         if (!filled.ok) throw new Error(`Bumrungrad: phone input not found (${filled.reason || 'unknown'})`);
 
         // Let intl-tel-input/B2C validation settle and auto-detect country.
         await stepPause(waitMs('validation_wait'));
         await waitStoppable(1_000);
 
-        const state = await view.evaluate<{ value: string; invalid: boolean; continueEnabled: boolean }>(READ_PHONE_STATE);
+        let state = await view.evaluate<{ value: string; invalid: boolean; continueEnabled: boolean }>(READ_PHONE_STATE);
         if (state.invalid) {
           await log('bumrungrad: invalid phone number detected, changing number/range', { value: state.value, attempt: attempt + 1 });
           currentNumber = await ctx.getNextNumber();
-          // Re-fill on next loop iteration with the fresh number.
-          const nextFull = fullPhoneNumber(currentNumber);
-          await log(`bumrungrad: retrying with next number: ${nextFull}`);
-          await view.evaluate<{ ok: boolean }>(FILL_PHONE, { phone: nextFull }).catch(() => ({ ok: false }));
-          await stepPause(waitMs('validation_wait'));
-          await waitStoppable(1_000);
-          const after = await view.evaluate<{ invalid: boolean }>(READ_PHONE_STATE).catch(() => ({ invalid: true }));
-          if (after.invalid) {
-            // Try again (will fetch another number on next iteration).
-            currentNumber = await ctx.getNextNumber();
-            continue;
-          }
+          await log(`bumrungrad: trying next number: ${fullNumber()}`);
+          continue;
         }
 
         // Click continue when enabled.
@@ -234,19 +226,22 @@ export const bumrungradService: AutomationService = {
           const res = await view.evaluate<{ ok: boolean; reason?: string }>(SUBMIT_PHONE);
           if (res.ok) {
             submitted = true;
-            await log(`bumrungrad: phone submitted: ${fullPhoneNumber(currentNumber)}`);
+            await log(`bumrungrad: phone submitted: ${fullNumber()}`);
             break;
           }
-          if (res.reason !== 'continue-disabled') {
-            await sleep(250);
+          if (res.reason === 'continue-disabled') {
+            state = await view.evaluate<{ value: string; invalid: boolean; continueEnabled: boolean }>(READ_PHONE_STATE).catch(() => state);
+            if (state.invalid) break;
+            await sleep(300);
             continue;
           }
-          await sleep(300);
+          await sleep(250);
         }
+
         if (!submitted) {
-          const stateNow = await view.evaluate<{ invalid: boolean }>(READ_PHONE_STATE).catch(() => ({ invalid: false }));
-          if (stateNow.invalid) {
-            await log('bumrungrad: continue stayed disabled due to invalid number; fetching next number');
+          const latest = await view.evaluate<{ invalid: boolean; value: string }>(READ_PHONE_STATE).catch(() => ({ invalid: false, value: '' }));
+          if (latest.invalid) {
+            await log('bumrungrad: invalid phone number (continue disabled), changing number/range', { value: latest.value });
             currentNumber = await ctx.getNextNumber();
             continue;
           }
@@ -259,24 +254,23 @@ export const bumrungradService: AutomationService = {
           break;
         }
         if (outcome === 'invalid') {
-          await log('bumrungrad: invalid phone number after submit; fetching next number');
+          await log('bumrungrad: invalid phone number after submit; changing number/range');
           currentNumber = await ctx.getNextNumber();
           continue;
         }
 
-        // Timeout: if still on phone page with no invalid marker, retry submit once by reloading.
-        const stillPhone = await view.evaluate<boolean>(AT_STAGE, 'phone').catch(() => false);
+        // Timeout: if still on phone page with no invalid marker, reload and retry.
         const invalid = await view.evaluate<{ invalid: boolean }>(READ_PHONE_STATE).catch(() => ({ invalid: false }));
         if (invalid.invalid) {
-          await log('bumrungrad: invalid phone number detected after timeout; fetching next number');
+          await log('bumrungrad: invalid phone number after timeout; changing number/range');
           currentNumber = await ctx.getNextNumber();
           continue;
         }
+        const stillPhone = await view.evaluate<boolean>(AT_STAGE, 'phone').catch(() => false);
         if (stillPhone) {
-          await log('bumrungrad: no code screen after submit, retrying once');
+          await log('bumrungrad: no code screen after submit, retrying');
           continue;
         }
-        // Unknown state; reload base and retry this cycle.
         await log('bumrungrad: unexpected state after submit, returning to base URL');
         await goToBase();
         break;
