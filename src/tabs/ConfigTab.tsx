@@ -39,6 +39,7 @@ export default function ConfigTab({ onOpenSite, onOpenService }: Props) {
     const [activeWaitService, setActiveWaitService] = useState("__engine");
     const [section, setSection] = useState<ConfigSection>("services");
     const [showSelectedOnly, setShowSelectedOnly] = useState(false);
+    const [showSelectedCountriesOnly, setShowSelectedCountriesOnly] = useState(false);
     const [message, setMessage] = useState("");
     const [hasUnsaved, setHasUnsaved] = useState(false);
     const dirty = useRef(false);
@@ -272,7 +273,11 @@ export default function ConfigTab({ onOpenSite, onOpenService }: Props) {
         return Array.from(groups.values()).sort((a, b) => a.name.localeCompare(b.name));
     }, [ranges]);
     const countryQuery = countrySearch.trim().toLowerCase();
-    const visibleCountries = countryGroups.filter((group) => group.name.toLowerCase().includes(countryQuery));
+    const visibleCountries = countryGroups.filter((group) => {
+        if (showSelectedCountriesOnly && !activeRangeCountries.some((c) => c.toLowerCase() === group.name.toLowerCase())) return false;
+        if (!countryQuery) return true;
+        return group.name.toLowerCase().includes(countryQuery) || group.ranges.some((r) => r.display.toLowerCase().includes(countryQuery));
+    });
 
     const query = rangeSearch.trim().toLowerCase();
     const scopedRanges = showSelectedOnly
@@ -767,14 +772,25 @@ export default function ConfigTab({ onOpenSite, onOpenService }: Props) {
                                     )}
                                 </div>
                                 {countryGroups.length > 0 && (
-                                    <Input
-                                        type="search"
-                                        aria-label="Search countries"
-                                        placeholder="Search countries"
-                                        className="mb-2"
-                                        value={countrySearch}
-                                        onChange={(event) => setCountrySearch(event.target.value)}
-                                    />
+                                    <div className="mb-2 flex flex-wrap items-center gap-2">
+                                        <Input
+                                            type="search"
+                                            aria-label="Search countries"
+                                            placeholder="Search countries"
+                                            className="min-w-48 flex-1"
+                                            value={countrySearch}
+                                            onChange={(event) => setCountrySearch(event.target.value)}
+                                        />
+                                        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                                            <input
+                                                type="checkbox"
+                                                className="h-4 w-4 accent-primary"
+                                                checked={showSelectedCountriesOnly}
+                                                onChange={(e) => setShowSelectedCountriesOnly(e.target.checked)}
+                                            />
+                                            Show selected only
+                                        </label>
+                                    </div>
                                 )}
                                 {countryGroups.length === 0 && (
                                     <p className="py-2 text-xs text-muted-foreground">
@@ -783,7 +799,11 @@ export default function ConfigTab({ onOpenSite, onOpenService }: Props) {
                                 )}
                                 {countryGroups.length > 0 && visibleCountries.length === 0 && (
                                     <p role="status" className="py-2 text-xs text-muted-foreground">
-                                        No countries match “{countrySearch.trim()}”.
+                                        {showSelectedCountriesOnly && activeRangeCountries.length === 0
+                                            ? `No countries selected for ${activeServiceName}.`
+                                            : showSelectedCountriesOnly && !countrySearch.trim()
+                                              ? `No selected countries for ${activeServiceName}.`
+                                              : `No countries match “${countrySearch.trim()}”.`}
                                     </p>
                                 )}
                                 {visibleCountries.length > 0 && (
