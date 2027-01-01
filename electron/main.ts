@@ -154,7 +154,18 @@ async function syncBrowserSettingsAcrossInstances() {
   await applyBrowserEnvironment(environment);
 }
 
-const notifyFailure = (title: string, body: string) => {
+const notificationsEnabled = async () => {
+  try {
+    const cfg = await getConfig();
+    const raw = (cfg.system_notifications_enabled ?? '1').trim().toLowerCase();
+    return !['0', 'false', 'no', 'off'].includes(raw);
+  } catch {
+    return true;
+  }
+};
+
+const notifyFailure = async (title: string, body: string) => {
+  if (!(await notificationsEnabled())) return;
   if (!Notification.isSupported()) return;
   new Notification({ title, body: body.slice(0, 240) }).show();
 };
@@ -176,9 +187,9 @@ function startLocalAutomation(generation: string) {
       localAutomationRunning = true;
       await startAutomation((event) => {
         sendAutomationEvent(event);
-        if (event.type === 'run:notify-failed') notifyFailure('Automation failed', `${event.service}: ${event.error}`);
+        if (event.type === 'run:notify-failed') void notifyFailure('Automation failed', `${event.service}: ${event.error}`);
         if (event.type === 'log' && event.runId === 0 && /^automation error:/i.test(event.message)) {
-          notifyFailure('Automation error', event.message.replace(/^automation error:\s*/i, ''));
+          void notifyFailure('Automation error', event.message.replace(/^automation error:\s*/i, ''));
         }
         if (event.type === 'temp:open' || event.type === 'temp:address' || event.type === 'temp:code') emitTemp(event);
       }, { onSuccessfulRound: () => rotateVpnAfterSuccessfulRound(generation) });

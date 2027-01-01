@@ -175,6 +175,7 @@ export const bumrungradService: AutomationService = {
   startUrl: START_URL,
   usesTempMail: false,
   rotateRangeEveryNumbers: 5,
+  noResetOnFailure: true,
 
   async waitForStart(view, stop, timeoutMs) {
     await waitForStage(view, 'phone', stop, timeoutMs ?? 90_000);
@@ -189,7 +190,17 @@ export const bumrungradService: AutomationService = {
       await sleepStoppable(ms, stop);
     };
 
-    const goToBase = async () => {
+    const goToBase = async (opts?: { force?: boolean }) => {
+      const force = opts?.force ?? false;
+      if (!force) {
+        const onPhone = await view.evaluate<boolean>(AT_STAGE, 'phone').catch(() => false);
+        if (onPhone) {
+          await stepPause(pageSettleMs);
+          return;
+        }
+        const onCode = await view.evaluate<boolean>(AT_STAGE, 'code').catch(() => false);
+        if (onCode) return;
+      }
       // Mark the outgoing document so the stage wait cannot succeed on the old code screen
       // before the reload has produced a fresh form-1 document.
       await view.evaluate('() => { window.__bmRestarting = true; }').catch(() => undefined);
@@ -207,130 +218,159 @@ export const bumrungradService: AutomationService = {
 
     let currentNumber = ctx.number;
 
+    // Initial load (normal flow). On later failures we recover without reloading/resetting.
     await goToBase();
 
     while (!stop()) {
-      const fullNumber = () => fullPhoneNumber(currentNumber);
-      await log(`bumrungrad: entering full number: ${fullNumber()}`);
+      try {
+        const fullNumber = () => fullPhoneNumber(currentNumber);
+        await log(`bumrungrad: entering full number: ${fullNumber()}`);
 
-      let accepted = false;
-      for (let attempt = 0; attempt < 8 && !stop(); attempt++) {
-        const phone = fullNumber();
-        const filled = await view.evaluate<{ ok: boolean; reason?: string }>(FILL_PHONE, { phone });
-        if (!filled.ok) throw new Error(`Bumrungrad: phone input not found (${filled.reason || 'unknown'})`);
-
-        // Let intl-tel-input/B2C validation settle and auto-detect country.
-        await stepPause(waitMs('validation_wait'));
-        await waitStoppable(1_000);
-
-        let state = await view.evaluate<{ value: string; invalid: boolean; continueEnabled: boolean }>(READ_PHONE_STATE);
-        if (state.invalid) {
-          await log('bumrungrad: invalid phone number detected, changing number/range', { value: state.value, attempt: attempt + 1 });
-          currentNumber = await ctx.getNextNumber();
-          await log(`bumrungrad: trying next number: ${fullNumber()}`);
-          continue;
-        }
-
-        // Click continue when enabled.
-        const submitDeadline = Date.now() + Math.max(pageSettleMs, 12_000);
-        let submitted = false;
-        while (Date.now() < submitDeadline && !stop()) {
-          const res = await view.evaluate<{ ok: boolean; reason?: string }>(SUBMIT_PHONE);
-          if (res.ok) {
-            submitted = true;
-            await log(`bumrungrad: phone submitted: ${fullNumber()}`);
+        let accepted = false;
+        for (let attempt = 0; attempt < 8 && !stop(); attempt++) {
+          // Ensure we're on the phone form; if we ended up on code screen, finish its cycle.
+          const onCode = await view.evaluate<boolean>(AT_STAGE, 'code').catch(() => false);
+          if (onCode) {
+            accepted = true;
             break;
           }
-          if (res.reason === 'continue-disabled') {
-            state = await view.evaluate<{ value: string; invalid: boolean; continueEnabled: boolean }>(READ_PHONE_STATE).catch(() => state);
-            if (state.invalid) break;
-            await sleep(300);
+
+          const onPhone = await view.evaluate<boolean>(AT_STAGE, 'phone').catch(() => false);
+          if (!onPhone) {
+            // Unknown state: wait briefly for page to settle, then continue (no reload).
+            await waitStoppable(1_000);
             continue;
           }
-          await sleep(250);
-        }
 
-        if (!submitted) {
-          const latest = await view.evaluate<{ invalid: boolean; value: string }>(READ_PHONE_STATE).catch(() => ({ invalid: false, value: '' }));
-          if (latest.invalid) {
-            await log('bumrungrad: invalid phone number (continue disabled), changing number/range', { value: latest.value });
-            currentNumber = await ctx.getNextNumber();
+          const phone = fullNumber();
+          const filled = await view.evaluate<{ ok: boolean; reason?: string }>(FILL_PHONE, { phone }).catch((e) => ({ ok: false as const, reason: String(e) }));
+          if (!filled.ok) {
+            await log(`bumrungrad: phone input not ready (${filled.reason || 'unknown'}), retrying`);
+            await waitStoppable(1_000);
             continue;
           }
-          throw new Error('Bumrungrad: continue button not found or disabled');
-        }
 
-        const outcome = await waitForPhoneOutcome(view, stop, 20_000);
-        if (outcome === 'code') {
-          accepted = true;
-          break;
-        }
-        if (outcome === 'invalid') {
-          await log('bumrungrad: invalid phone number after submit; changing number/range');
-          currentNumber = await ctx.getNextNumber();
-          continue;
-        }
+          // Let intl-tel-input/B2C validation settle and auto-detect country.
+          await stepPause(waitMs('validation_wait'));
+          await waitStoppable(1_000);
 
-        // Timeout: if still on phone page with no invalid marker, reload and retry.
-        const invalid = await view.evaluate<{ invalid: boolean }>(READ_PHONE_STATE).catch(() => ({ invalid: false }));
-        if (invalid.invalid) {
-          await log('bumrungrad: invalid phone number after timeout; changing number/range');
-          currentNumber = await ctx.getNextNumber();
-          continue;
-        }
-        const stillPhone = await view.evaluate<boolean>(AT_STAGE, 'phone').catch(() => false);
-        if (stillPhone) {
-          await log('bumrungrad: no code screen after submit, retrying');
-          continue;
-        }
-        await log('bumrungrad: unexpected state after submit, returning to base URL');
-        await goToBase();
-        break;
-      }
+          let state = await view.evaluate<{ value: string; invalid: boolean; continueEnabled: boolean }>(READ_PHONE_STATE).catch(() => ({ value: '', invalid: false, continueEnabled: false }));
+          if (state.invalid) {
+            await log('bumrungrad: invalid phone number detected, changing number/range', { value: state.value, attempt: attempt + 1 });
+            currentNumber = await ctx.getNextNumber().catch(() => currentNumber);
+            await log(`bumrungrad: trying next number: ${fullNumber()}`);
+            continue;
+          }
 
-      if (stop()) return;
-      if (!accepted) {
-        // Couldn't get through; refresh and try again with a fresh number.
-        currentNumber = await ctx.getNextNumber().catch(() => currentNumber);
-        await goToBase();
-        continue;
-      }
-
-      // Form 2: wait 2s then click Resend code, then 16s + click for each remaining try.
-      if (resendTries > 0) {
-        await log(`bumrungrad: code screen reached; starting resend-code cycle (${resendTries} tries)`);
-        await waitStoppable(2_000);
-        let resend = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_RESEND_CODE);
-        if (!resend.ok) {
-          await log(`bumrungrad: first resend not clicked (${resend.reason || 'unknown'})`);
-        } else {
-          await log(`bumrungrad: resend code clicked (1/${resendTries})`);
-        }
-
-        for (let i = 2; i <= resendTries && !stop(); i++) {
-          await waitStoppable(16_000);
-          resend = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_RESEND_CODE);
-          if (!resend.ok) {
-            // Try waiting a bit more for button to enable.
-            const deadline = Date.now() + 10_000;
-            while (!stop() && Date.now() < deadline) {
-              await waitStoppable(500);
-              resend = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_RESEND_CODE);
-              if (resend.ok) break;
+          // Click continue when enabled.
+          const submitDeadline = Date.now() + Math.max(pageSettleMs, 12_000);
+          let submitted = false;
+          while (Date.now() < submitDeadline && !stop()) {
+            const res = await view.evaluate<{ ok: boolean; reason?: string }>(SUBMIT_PHONE).catch(() => ({ ok: false as const, reason: 'eval-error' }));
+            if (res.ok) {
+              submitted = true;
+              await log(`bumrungrad: phone submitted: ${fullNumber()}`);
+              break;
             }
+            if (res.reason === 'continue-disabled') {
+              state = await view.evaluate<{ value: string; invalid: boolean; continueEnabled: boolean }>(READ_PHONE_STATE).catch(() => state);
+              if (state.invalid) break;
+              await sleep(300);
+              continue;
+            }
+            await sleep(250);
           }
-          if (resend.ok) await log(`bumrungrad: resend code clicked (${i}/${resendTries})`);
-          else await log(`bumrungrad: resend code not clicked (${i}/${resendTries}): ${resend.reason || 'unknown'}`);
-        }
-      } else {
-        await log('bumrungrad: code screen reached; resend tries = 0, skipping resend clicks');
-      }
 
-      if (stop()) return;
-      await waitStoppable(1_000);
-      await log('bumrungrad: restarting flow from base URL');
-      currentNumber = await ctx.getNextNumber().catch(() => currentNumber);
-      await goToBase();
+          if (!submitted) {
+            const latest = await view.evaluate<{ invalid: boolean; value: string }>(READ_PHONE_STATE).catch(() => ({ invalid: false, value: '' }));
+            if (latest.invalid) {
+              await log('bumrungrad: invalid phone number (continue disabled), changing number/range', { value: latest.value });
+              currentNumber = await ctx.getNextNumber().catch(() => currentNumber);
+              continue;
+            }
+            // No reload: wait and try again with a new number.
+            await log('bumrungrad: continue not ready, switching number and retrying');
+            currentNumber = await ctx.getNextNumber().catch(() => currentNumber);
+            await waitStoppable(1_000);
+            continue;
+          }
+
+          const outcome = await waitForPhoneOutcome(view, stop, 20_000);
+          if (outcome === 'code') {
+            accepted = true;
+            break;
+          }
+          if (outcome === 'invalid') {
+            await log('bumrungrad: invalid phone number after submit; changing number/range');
+            currentNumber = await ctx.getNextNumber().catch(() => currentNumber);
+            continue;
+          }
+
+          // Timeout: stay on page, switch number and retry (no reload).
+          const invalid = await view.evaluate<{ invalid: boolean }>(READ_PHONE_STATE).catch(() => ({ invalid: false }));
+          if (invalid.invalid) {
+            await log('bumrungrad: invalid phone number after timeout; changing number/range');
+            currentNumber = await ctx.getNextNumber().catch(() => currentNumber);
+            continue;
+          }
+          await log('bumrungrad: no code screen after submit, switching number and retrying');
+          currentNumber = await ctx.getNextNumber().catch(() => currentNumber);
+          await waitStoppable(1_000);
+          continue;
+        }
+
+        if (stop()) return;
+        if (!accepted) {
+          // Couldn't get through; try a fresh number without reloading.
+          await log('bumrungrad: could not reach code screen, switching number and continuing');
+          currentNumber = await ctx.getNextNumber().catch(() => currentNumber);
+          await waitStoppable(1_000);
+          continue;
+        }
+
+        // Form 2: wait 2s then click Resend code, then 16s + click for each remaining try.
+        if (resendTries > 0) {
+          await log(`bumrungrad: code screen reached; starting resend-code cycle (${resendTries} tries)`);
+          await waitStoppable(2_000);
+          let resend = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_RESEND_CODE).catch(() => ({ ok: false as const, reason: 'eval-error' }));
+          if (!resend.ok) {
+            await log(`bumrungrad: first resend not clicked (${resend.reason || 'unknown'})`);
+          } else {
+            await log(`bumrungrad: resend code clicked (1/${resendTries})`);
+          }
+
+          for (let i = 2; i <= resendTries && !stop(); i++) {
+            await waitStoppable(16_000);
+            resend = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_RESEND_CODE).catch(() => ({ ok: false as const, reason: 'eval-error' }));
+            if (!resend.ok) {
+              // Try waiting a bit more for button to enable.
+              const deadline = Date.now() + 10_000;
+              while (!stop() && Date.now() < deadline) {
+                await waitStoppable(500);
+                resend = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_RESEND_CODE).catch(() => ({ ok: false as const, reason: 'eval-error' }));
+                if (resend.ok) break;
+              }
+            }
+            if (resend.ok) await log(`bumrungrad: resend code clicked (${i}/${resendTries})`);
+            else await log(`bumrungrad: resend code not clicked (${i}/${resendTries}): ${resend.reason || 'unknown'}`);
+          }
+        } else {
+          await log('bumrungrad: code screen reached; resend tries = 0, skipping resend clicks');
+        }
+
+        if (stop()) return;
+        await waitStoppable(1_000);
+        await log('bumrungrad: restarting flow from base URL');
+        currentNumber = await ctx.getNextNumber().catch(() => currentNumber);
+        await goToBase({ force: true });
+      } catch (err) {
+        if (stop()) return;
+        const message = err instanceof Error ? err.message : String(err);
+        await log(`bumrungrad: error, switching number and continuing without reload: ${message}`);
+        // Never reset/reload on failure: just rotate range/get a new number and continue.
+        currentNumber = await ctx.getNextNumber().catch(() => currentNumber);
+        await waitStoppable(1_000);
+      }
     }
   },
 };

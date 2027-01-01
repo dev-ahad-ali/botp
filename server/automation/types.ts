@@ -75,6 +75,8 @@ export interface AutomationService {
   resetBrowserPerRound?: boolean;
   /** Keep the current browser session and page intact (no reload on start/stop/retry and no browser reset). */
   preserveSession?: boolean;
+  /** Never reload/reset the browser on round failure; recover by rotating range / getting a new number instead. */
+  noResetOnFailure?: boolean;
   /** Rotate to the next range after this many generated numbers (across rounds and retries). */
   rotateRangeEveryNumbers?: number;
   /** Optional hook used after a reset to confirm the form is ready before the next run. */

@@ -149,7 +149,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
     const services = orderedKeys.map((key) => SERVICES[key]).filter(Boolean);
     if (!services.length) throw new Error('No automation services are available');
     singleServiceMode = services.length === 1;
-    preserveSessionOnStop = services.some((s) => Boolean(s.preserveSession));
+    preserveSessionOnStop = services.some((s) => Boolean(s.preserveSession) || Boolean(s.noResetOnFailure));
 
     const ranges = await prisma.range.findMany({ where: { enabled: true }, orderBy: { sortOrder: 'asc' } });
     const fbLiveEnabled = ['1', 'true', 'yes', 'on'].includes((cfg.facebook_live_range_enabled || '').trim().toLowerCase());
@@ -286,8 +286,9 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
 
         // Start this service batch from a clean form (or fresh session for per-round reset services).
         // Services with preserveSession keep their existing logged-in page without reloading or resetting.
+        // Services with noResetOnFailure never reload/reset; they recover by switching range/number.
         const proxyEnabled = isProxyEnabled(cfg, service.key);
-        if (service.preserveSession) {
+        if (service.preserveSession || service.noResetOnFailure) {
           await service.waitForStart?.(view, () => shouldStop, 90_000, proxyEnabled, (stepKey) => getWaitMs(cfg, service.key, stepKey, proxyEnabled));
         } else if (service.resetBrowserPerRound) {
           await resetBrowserForRound(service, view, proxyEnabled, cfg);
@@ -308,7 +309,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
         const resetEveryRaw = cfg[serviceResetEveryKey(service.key)];
         const resetEveryDefault = service.resetBrowserPerRound ? 1 : 0;
         const resetEveryParsed = resetEveryRaw === undefined || resetEveryRaw.trim() === '' ? resetEveryDefault : nonNegativeInt(resetEveryRaw, resetEveryDefault);
-        const resetEvery = service.preserveSession
+        const resetEvery = (service.preserveSession || service.noResetOnFailure)
           ? 0
           : service.resetBrowserPerRound
             ? Math.max(1, resetEveryParsed)
@@ -324,7 +325,9 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
             const isRetry = roundRetries > 0;
             if (isRetry) {
               emit({ type: 'log', runId: 0, message: `${service.name}: retrying round ${round + 1}/${serviceBatchSize} (attempt ${roundRetries + 1}/${ROUND_MAX_RETRIES + 1})` });
-              if (!service.preserveSession) {
+              if (service.noResetOnFailure) {
+                emit({ type: 'log', runId: 0, message: `${service.name}: retrying without browser reset (will switch range/get a new number)` });
+              } else if (!service.preserveSession) {
                 try {
                   await resetBrowserViews({ includeTempMail: usesTempMail });
                   const proxyEnabledRetry = isProxyEnabled(cfg, service.key);
@@ -652,7 +655,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
             emit({ type: 'log', runId: 0, message: `switched service tab to ${next.name} (${next.startUrl}); waiting ${Math.round(switchMs/1000)}s for page/captcha load` });
             await wait(switchMs);
             continue;
-          } else if (service.preserveSession) {
+          } else if (service.preserveSession || service.noResetOnFailure) {
             emit({ type: 'log', runId: 0, message: `${service.name}: exhausted retries; continuing without browser reset` });
             continue;
           } else {
