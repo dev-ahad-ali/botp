@@ -87,6 +87,15 @@ const api: Api = {
       return () => ipcRenderer.removeListener('automation:event', listener);
     },
   },
+  sync: {
+    getState: () => ipcRenderer.invoke('sync:getState'),
+    set: (enabled) => ipcRenderer.invoke('sync:set', enabled),
+    onChange: (cb) => {
+      const listener = (_e: unknown, state: Parameters<typeof cb>[0]) => cb(state);
+      ipcRenderer.on('sync:changed', listener);
+      return () => ipcRenderer.removeListener('sync:changed', listener);
+    },
+  },
   browser: {
     reset: () => ipcRenderer.invoke('browser:reset'),
     applyEnvironment: () => ipcRenderer.invoke('browser:applyEnvironment'),

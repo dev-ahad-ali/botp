@@ -49,6 +49,7 @@ export type NordVpnState = {
   output?: string;
 };
 export type NordCountry = { name: string; code: string };
+export type SyncState = { groupId: string; syncEnabled: boolean; forcedGroup: boolean };
 
 export type Api = {
   windowControls: {
@@ -115,8 +116,13 @@ export type Api = {
   automation: {
     start: () => Promise<void>;
     stop: () => Promise<void>;
-    status: () => Promise<{ running: boolean; ownerPid?: number }>;
+    status: () => Promise<{ running: boolean; ownerPid?: number; groupId?: string; syncEnabled?: boolean }>;
     onEvent: (cb: (e: AutomationEvent) => void) => () => void;
+  };
+  sync: {
+    getState: () => Promise<SyncState>;
+    set: (enabled: boolean) => Promise<SyncState>;
+    onChange: (cb: (state: SyncState) => void) => () => void;
   };
   browser: {
     reset: () => Promise<void>;

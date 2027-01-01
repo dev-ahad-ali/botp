@@ -3,12 +3,18 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { getSharedAppDataPath } from '../server/appDataPath';
+import { DEFAULT_GROUP_ID } from '../server/config';
 
 const execFileAsync = promisify(execFile);
 const supported = process.platform === 'linux' || process.platform === 'win32';
 const controlLockDir = getSharedAppDataPath('runtime', 'nordvpn-control-lock');
 const instancesDir = getSharedAppDataPath('runtime', 'nordvpn-instances');
-const rotationStateFile = getSharedAppDataPath('runtime', 'nordvpn-rotation.json');
+const defaultRotationStateFile = getSharedAppDataPath('runtime', 'nordvpn-rotation.json');
+const groupRotationDir = getSharedAppDataPath('runtime', 'groups');
+const safeGroupId = (groupId: string) => groupId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || DEFAULT_GROUP_ID;
+const rotationStatePath = (groupId: string) => groupId === DEFAULT_GROUP_ID
+  ? defaultRotationStateFile
+  : path.join(groupRotationDir, safeGroupId(groupId), 'nordvpn-rotation.json');
 const connectionStateFile = getSharedAppDataPath('runtime', 'nordvpn-connection.json');
 let lockToken: string | undefined;
 let instanceHeartbeat: NodeJS.Timeout | undefined;
@@ -265,41 +271,42 @@ export async function ensureNordVpnConnected(country: string, keepIfIn: string[]
   });
 }
 
-async function readRotationState(): Promise<{ signature?: string; successes?: number; lastCountryCode?: string }> {
+async function readRotationState(rotationStateFile: string): Promise<{ signature?: string; successes?: number; lastCountryCode?: string }> {
   try { return JSON.parse(await fs.readFile(rotationStateFile, 'utf8')); } catch { return {}; }
 }
-async function writeRotationState(value: object) {
+async function writeRotationState(rotationStateFile: string, value: object) {
   await fs.mkdir(path.dirname(rotationStateFile), { recursive: true });
   const temp = `${rotationStateFile}.${process.pid}.tmp`;
   await fs.writeFile(temp, JSON.stringify(value), { mode: 0o600 });
   await fs.rename(temp, rotationStateFile);
 }
 
-export async function rotateAfterSuccessfulRound(config: { enabled: boolean; countries: string[]; every: number; mode: 'cycle' | 'random' }): Promise<NordRotationResult> {
+export async function rotateAfterSuccessfulRound(config: { enabled: boolean; countries: string[]; every: number; mode: 'cycle' | 'random'; groupId?: string }): Promise<NordRotationResult> {
+  const rotationStateFile = rotationStatePath(config.groupId ?? DEFAULT_GROUP_ID);
   return withControlLock(async () => {
     let countries = normalizeCountryCodes(config.countries.join(','));
     const available = process.platform === 'win32'
       ? new Set(Object.keys(countryNames))
       : new Set(parseCountryList(await runCli(['countries'])).map((country) => country.code));
     countries = countries.filter((country) => available.has(country));
-    if (!config.enabled || !countries.length) { await writeRotationState({ signature: '', successes: 0 }); return { rotated: false, successes: 0, every: 0, reason: 'rotation-disabled' }; }
+    if (!config.enabled || !countries.length) { await writeRotationState(rotationStateFile, { signature: '', successes: 0 }); return { rotated: false, successes: 0, every: 0, reason: 'rotation-disabled' }; }
     const every = Math.max(1, Math.floor(config.every));
     const signature = JSON.stringify([countries, every, config.mode]);
-    const state = await readRotationState();
+    const state = await readRotationState(rotationStateFile);
     const successes = (state.signature === signature ? Number(state.successes) || 0 : 0) + 1;
-    if (successes < every) { await writeRotationState({ signature, successes, lastCountryCode: state.lastCountryCode }); return { rotated: false, successes, every, reason: 'waiting' }; }
+    if (successes < every) { await writeRotationState(rotationStateFile, { signature, successes, lastCountryCode: state.lastCountryCode }); return { rotated: false, successes, every, reason: 'waiting' }; }
     const status = await statusUnlocked();
-    if (!status.connected) { await writeRotationState({ signature, successes, lastCountryCode: state.lastCountryCode }); throw new Error(status.message || 'NordVPN is disconnected; rotation was skipped.'); }
+    if (!status.connected) { await writeRotationState(rotationStateFile, { signature, successes, lastCountryCode: state.lastCountryCode }); throw new Error(status.message || 'NordVPN is disconnected; rotation was skipped.'); }
     const current = status.countryCode || state.lastCountryCode || (await cachedConnection()).countryCode;
     const next = chooseNextCountry(countries, current, config.mode);
     if (!next) throw new Error('No valid country is selected for NordVPN rotation.');
     if (countries.length === 1 || next === current) {
-      await writeRotationState({ signature, successes: 0, lastCountryCode: current });
+      await writeRotationState(rotationStateFile, { signature, successes: 0, lastCountryCode: current });
       return { rotated: false, from: current, successes: every, every, reason: 'single-country' };
     }
     const output = await connectUnlocked(next);
     await waitForCountry(next, current);
-    await writeRotationState({ signature, successes: 0, lastCountryCode: next });
+    await writeRotationState(rotationStateFile, { signature, successes: 0, lastCountryCode: next });
     return { rotated: true, country: next, from: current, output, successes: every, every };
   });
 }

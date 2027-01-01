@@ -8,7 +8,7 @@ app.commandLine.appendSwitch('disable-features', 'WebAuthentication,WebAuthn');
 import { startAutomation, stopAutomation } from '../server/automation/engine';
 import { SERVICES } from '../server/automation/registry';
 import type { TempMailEvent } from '../server/automation/types';
-import { getConfig, setConfig, setConfigMany } from '../server/config';
+import { DEFAULT_GROUP_ID, getConfig, getEffectiveConfig, setEffectiveConfig, setEffectiveConfigMany } from '../server/config';
 import * as dbOps from '../server/dbOps';
 import { prisma } from '../server/db';
 import { getNumber } from '../server/numbers/client';
@@ -20,10 +20,16 @@ import * as serviceView from './serviceView';
 import * as tempView from './tempMailView';
 import * as nordVpn from './nordVpn';
 import {
+  cleanupSoloGroup,
   getSharedAutomationState,
+  getInstanceMembership,
   publishAutomationEvent,
+  removeInstanceMembership,
   requestGlobalAutomationStart,
   requestGlobalAutomationStop,
+  resetLocalSyncState,
+  setInstanceMembership,
+  soloGroupId,
   startSharedAutomationSync,
 } from './sharedAutomation';
 
@@ -36,17 +42,40 @@ const legacyProfile = app.isPackaged && existsSync(packagedLegacyProfile)
 app.setPath('userData', legacyProfile);
 app.setName('OTP Automation');
 
+const forcedGroupArg = process.argv.find((arg) => arg.startsWith('--otp-group='))?.slice('--otp-group='.length).trim();
+const forcedGroupId = forcedGroupArg ? forcedGroupArg.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) : undefined;
 let win: BrowserWindow | null = null;
+let syncEnabled = true;
+let instanceHeartbeat: NodeJS.Timeout | undefined;
 let automationStarting = false;
 let localAutomationRunning = false;
 let pendingAutomationGeneration: string | undefined;
 let activeAutomationGeneration: string | undefined;
+let activeEventGroupId: string = DEFAULT_GROUP_ID;
 let stopSharedSync: (() => void) | undefined;
 let browserConfigSync: NodeJS.Timeout | undefined;
 let lastBrowserConfigSignature = '';
 
+const getGroupId = () => syncEnabled ? (forcedGroupId ?? DEFAULT_GROUP_ID) : soloGroupId();
+const getSyncState = () => ({ groupId: getGroupId(), syncEnabled, forcedGroup: Boolean(forcedGroupId) });
+
+async function setSyncEnabled(enabled: boolean) {
+  if (syncEnabled === enabled) return getSyncState();
+  syncEnabled = enabled;
+  activeAutomationGeneration = undefined;
+  pendingAutomationGeneration = undefined;
+  await stopAutomation();
+  resetLocalSyncState();
+  await setInstanceMembership(getGroupId(), syncEnabled);
+  const state = getSyncState();
+  win?.webContents.send('sync:changed', state);
+  win?.webContents.send('automation:event', { type: 'status', running: false });
+  win?.webContents.send('automation:event', { type: 'stage', stage: 'idle' });
+  return state;
+}
+
 async function selectedService() {
-  const [cfg, services] = await Promise.all([getConfig(), dbOps.listServices()]);
+  const [cfg, services] = await Promise.all([getEffectiveConfig(getGroupId()), dbOps.listServices()]);
   const selectedKeys = (cfg.selected_services ?? '')
     .split(',')
     .map((value) => value.trim())
@@ -77,13 +106,13 @@ const rotationMode = (cfg: Record<string, string>): 'cycle' | 'random' => cfg.vp
 function sendAutomationLog(message: string) {
   const event = { type: 'log', runId: 0, message } as const;
   win?.webContents.send('automation:event', event);
-  if (activeAutomationGeneration) void publishAutomationEvent(activeAutomationGeneration, event).catch((error) => console.error('[automation-sync] event publish failed', error));
+  if (activeAutomationGeneration) void publishAutomationEvent(activeEventGroupId, activeAutomationGeneration, event).catch((error) => console.error('[automation-sync] event publish failed', error));
 }
 
-function sendAutomationEvent(event: Parameters<typeof publishAutomationEvent>[1]) {
+function sendAutomationEvent(event: Parameters<typeof publishAutomationEvent>[2]) {
   if (event.type === 'status') return;
   win?.webContents.send('automation:event', event);
-  if (activeAutomationGeneration) void publishAutomationEvent(activeAutomationGeneration, event).catch((error) => console.error('[automation-sync] event publish failed', error));
+  if (activeAutomationGeneration) void publishAutomationEvent(activeEventGroupId, activeAutomationGeneration, event).catch((error) => console.error('[automation-sync] event publish failed', error));
 }
 
 const emitVpnStatus = (status: nordVpn.NordVpnState) => win?.webContents.send('nordVpn:event', status);
@@ -91,8 +120,8 @@ async function pushVpnStatus() {
   try { emitVpnStatus(await nordVpn.getNordVpnStatus()); } catch { /* status is best-effort */ }
 }
 
-async function prepareVpnForAutomation(generation: string) {
-  const cfg = await getConfig();
+async function prepareVpnForAutomation(generation: string, groupId: string) {
+  const cfg = await getEffectiveConfig(groupId);
   if (!rotationEnabled(cfg)) return;
   const configuredCountries = rotationCountries(cfg);
   if (!configuredCountries.length) throw new Error('Enable NordVPN rotation only after selecting at least one country in the NordVPN tab.');
@@ -104,7 +133,7 @@ async function prepareVpnForAutomation(generation: string) {
 
   // Only one instance should issue NordVPN connect commands. All instances share
   // the same system VPN connection, so others must not send duplicate connects.
-  const shared = await getSharedAutomationState();
+  const shared = await getSharedAutomationState(groupId);
   const isOwner = shared.requestedBy === process.pid || !shared.requestedBy;
   if (!isOwner) {
     // Wait briefly for owner to connect, but never block automation startup forever.
@@ -129,18 +158,19 @@ async function prepareVpnForAutomation(generation: string) {
   await pushVpnStatus();
 }
 
-async function rotateVpnAfterSuccessfulRound(_generation?: string) {
-  const cfg = await getConfig();
+async function rotateVpnAfterSuccessfulRound(_generation: string | undefined, groupId: string) {
+  const cfg = await getEffectiveConfig(groupId);
   const enabled = rotationEnabled(cfg);
   const countries = rotationCountries(cfg);
   const every = rotationCount(cfg);
   const mode = rotationMode(cfg);
 
-  // Count successful rounds across ALL app instances (shared state/lock in nordVpn.ts),
-  // but only one actual NordVPN switch happens when the shared threshold is reached.
-  const result = await nordVpn.rotateAfterSuccessfulRound({ enabled, countries, every, mode });
-  if (result.rotated) sendAutomationLog(`NordVPN rotated ${result.from ? `${result.from} → ` : 'to '}${result.country} after ${result.successes} successful round${result.successes === 1 ? '' : 's'} (total across instances).`);
-  else if (result.reason === 'waiting') sendAutomationLog(`NordVPN: ${result.successes}/${result.every} successful rounds until the next country switch (total across instances).`);
+  // Count successful rounds across instances in this sync group (shared state/lock in nordVpn.ts),
+  // so independent groups do not mix rotation counters.
+  const result = await nordVpn.rotateAfterSuccessfulRound({ enabled, countries, every, mode, groupId });
+  const scope = groupId === DEFAULT_GROUP_ID ? 'total across synced instances' : 'group total';
+  if (result.rotated) sendAutomationLog(`NordVPN rotated ${result.from ? `${result.from} → ` : 'to '}${result.country} after ${result.successes} successful round${result.successes === 1 ? '' : 's'} (${scope}).`);
+  else if (result.reason === 'waiting') sendAutomationLog(`NordVPN: ${result.successes}/${result.every} successful rounds until the next country switch (${scope}).`);
   else if (result.reason === 'single-country') sendAutomationLog('NordVPN: only one country is selected, so there is nothing to rotate to.');
   await pushVpnStatus();
 }
@@ -171,6 +201,7 @@ const notifyFailure = async (title: string, body: string) => {
 };
 
 function startLocalAutomation(generation: string) {
+  const groupId = getGroupId();
   if (!win || activeAutomationGeneration === generation) return;
   if (automationStarting || localAutomationRunning) {
     pendingAutomationGeneration = generation;
@@ -178,11 +209,13 @@ function startLocalAutomation(generation: string) {
   }
   automationStarting = true;
   activeAutomationGeneration = generation;
+  activeEventGroupId = groupId;
   void (async () => {
     try {
-      await prepareVpnForAutomation(generation);
-      const sharedState = await getSharedAutomationState();
-      if (!sharedState.running || sharedState.generation !== generation) return;
+      await prepareVpnForAutomation(generation, groupId);
+      if (groupId !== getGroupId()) return;
+      const sharedState = await getSharedAutomationState(groupId);
+      if (!sharedState.running || sharedState.generation !== generation || groupId !== getGroupId()) return;
       automationStarting = false;
       localAutomationRunning = true;
       await startAutomation((event) => {
@@ -192,16 +225,18 @@ function startLocalAutomation(generation: string) {
           void notifyFailure('Automation error', event.message.replace(/^automation error:\s*/i, ''));
         }
         if (event.type === 'temp:open' || event.type === 'temp:address' || event.type === 'temp:code') emitTemp(event);
-      }, { onSuccessfulRound: () => rotateVpnAfterSuccessfulRound(generation) });
+      }, { groupId, onSuccessfulRound: () => rotateVpnAfterSuccessfulRound(generation, groupId) });
     } catch (error) {
-      sendAutomationLog(`Automation instance failed to start: ${error instanceof Error ? error.message : String(error)}`);
+      if (groupId === getGroupId()) sendAutomationLog(`Automation instance failed to start: ${error instanceof Error ? error.message : String(error)}`);
     }
   })().finally(() => {
     localAutomationRunning = false;
     if (activeAutomationGeneration === generation) activeAutomationGeneration = undefined;
     automationStarting = false;
+    if (groupId !== getGroupId()) return;
     void pushVpnStatus();
-    void getSharedAutomationState().then((state) => {
+    void getSharedAutomationState(groupId).then((state) => {
+      if (groupId !== getGroupId()) return;
       const nextGeneration = state.generation || pendingAutomationGeneration;
       pendingAutomationGeneration = undefined;
       if (state.running && nextGeneration && nextGeneration !== generation) startLocalAutomation(nextGeneration);
@@ -211,7 +246,7 @@ function startLocalAutomation(generation: string) {
 
 async function selectedProvider(id?: number) {
   await dbOps.listProviders();
-  const cfg = await getConfig();
+  const cfg = await getEffectiveConfig(getGroupId());
   const firstMultiId = (cfg.selected_tempmail_ids ?? '')
     .split(',')
     .map((v) => Number(v.trim()))
@@ -278,14 +313,14 @@ function registerIpc() {
     !!win && event.sender === win.webContents && win.isMaximized(),
   );
 
-  ipcMain.handle('config:get', () => getConfig());
+  ipcMain.handle('config:get', () => getEffectiveConfig(getGroupId()));
   ipcMain.handle('config:set', async (_e, key: string, value: string) => {
-    const row = await setConfig(key, value);
+    const row = await setEffectiveConfig(getGroupId(), key, value);
     if (key.startsWith('browser_')) await syncBrowserSettingsAcrossInstances().catch(() => undefined);
     return row;
   });
   ipcMain.handle('config:setMany', async (_e, values: Record<string, string>) => {
-    const rows = await setConfigMany(values);
+    const rows = await setEffectiveConfigMany(getGroupId(), values);
     if (Object.keys(values).some((key) => key.startsWith('browser_'))) await syncBrowserSettingsAcrossInstances().catch(() => undefined);
     return rows;
   });
@@ -330,7 +365,7 @@ function registerIpc() {
   ipcMain.handle('runs:list', (_e, limit?: number) => dbOps.listRuns(limit ?? 20));
 
   ipcMain.handle('smoke:number', async (_e, overrides?: { url?: string; header?: string; rangeId?: string }) => {
-    const cfg = await getConfig();
+    const cfg = await getEffectiveConfig(getGroupId());
     const ranges = await dbOps.listRanges();
     const selectedId = Number(overrides?.rangeId || cfg.selected_range_id || 0);
     const range = ranges.find((r) => r.id === selectedId) ?? ranges[0];
@@ -376,26 +411,29 @@ function registerIpc() {
     return found;
   });
 
-  ipcMain.handle('automation:status', () => getSharedAutomationState());
+  ipcMain.handle('sync:getState', () => getSyncState());
+  ipcMain.handle('sync:set', (_e, enabled: boolean) => setSyncEnabled(Boolean(enabled)));
+
+  ipcMain.handle('automation:status', () => ({ ...getSharedAutomationState(getGroupId()), ...getSyncState() }));
   ipcMain.handle('automation:start', async () => {
-    try { await requestGlobalAutomationStart(); }
+    try { await requestGlobalAutomationStart(getGroupId()); }
     catch (error) { sendAutomationLog(`Could not start shared automation: ${error instanceof Error ? error.message : String(error)}`); }
   });
   ipcMain.handle('automation:stop', async () => {
-    await requestGlobalAutomationStop();
+    await requestGlobalAutomationStop(getGroupId());
     await stopAutomation();
   });
 
   // Full browser reset: stop the run, throw away every embedded view/session, then
   // reopen the pages that were visible. New views use empty in-memory partitions.
   ipcMain.handle('browser:reset', async () => {
-    await requestGlobalAutomationStop();
+    await requestGlobalAutomationStop(getGroupId());
     await stopAutomation();
     await resetBrowserViews();
   });
 
   ipcMain.handle('browser:applyEnvironment', async () => {
-    const cfg = await getConfig();
+    const cfg = await getEffectiveConfig(getGroupId());
     const { environment } = buildBrowserEnvironment(cfg, null);
     await applyBrowserEnvironment(environment);
     return {
@@ -406,7 +444,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('browser:testProxy', async () => {
-    const cfg = await getConfig();
+    const cfg = await getEffectiveConfig(getGroupId());
     const { environment } = buildBrowserEnvironment(cfg, null);
     await applyBrowserEnvironment(environment);
     const url = 'https://api.ipify.org?format=json';
@@ -445,12 +483,20 @@ function registerIpc() {
 
 app.whenReady().then(async () => {
   await nordVpn.registerNordVpnAppInstance().catch((error) => console.error('[nordvpn] instance registration failed', error));
+  const existingMembership = await getInstanceMembership().catch(() => undefined);
+  if (existingMembership) syncEnabled = existingMembership.syncEnabled;
+  await setInstanceMembership(getGroupId(), syncEnabled).catch(() => undefined);
+  instanceHeartbeat = setInterval(() => {
+    void setInstanceMembership(getGroupId(), syncEnabled).catch(() => undefined);
+  }, 5_000);
+  instanceHeartbeat.unref();
   registerIpc();
   createWindow();
   app.on('activate', () => {
     if (!win && !quitCleanupStarted) createWindow();
   });
   stopSharedSync = startSharedAutomationSync({
+    getGroupId,
     onEvent: (event) => {
       win?.webContents.send('automation:event', event);
       if (event.type === 'temp:open' || event.type === 'temp:address' || event.type === 'temp:code') emitTemp(event);
@@ -479,8 +525,13 @@ app.on('before-quit', (event) => {
   quitCleanupStarted = true;
   void (async () => {
     try {
-      await requestGlobalAutomationStop();
+      const groupId = getGroupId();
+      await requestGlobalAutomationStop(groupId);
       await stopAutomation();
+      if (instanceHeartbeat) clearInterval(instanceHeartbeat);
+      instanceHeartbeat = undefined;
+      await removeInstanceMembership().catch(() => undefined);
+      await cleanupSoloGroup(groupId).catch(() => undefined);
       stopSharedSync?.();
       if (browserConfigSync) clearInterval(browserConfigSync);
       browserConfigSync = undefined;
