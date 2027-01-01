@@ -514,18 +514,6 @@ export default function ConfigTab({ onOpenSite, onOpenService }: Props) {
                         </div>
                     </Card>
 
-                    <Card title="Notifications" description="Desktop alerts when automation fails.">
-                        <label className="flex cursor-pointer items-center gap-2.5 text-sm">
-                            <input
-                                type="checkbox"
-                                className="h-4 w-4 accent-primary"
-                                checked={!['0', 'false', 'no', 'off'].includes((draft.system_notifications_enabled ?? '1').trim().toLowerCase())}
-                                onChange={(e) => set('system_notifications_enabled', e.target.checked ? '1' : '0')}
-                            />
-                            <span className="font-medium">Enable system notifications</span>
-                        </label>
-                    </Card>
-
                     <Card
                         title="Active services"
                         description="Select one or more services to run in sequence."

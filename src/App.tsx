@@ -32,10 +32,18 @@ export default function App() {
   const running = useAppStore((s) => s.running);
   const stage = useAppStore((s) => s.stage);
   const [resetting, setResetting] = useState(false);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
   const [theme, setTheme] = useState<ThemePreference>(() => {
     const saved = localStorage.getItem(themeStorageKey);
     return saved === 'light' || saved === 'dark' ? saved : 'system';
   });
+
+  useEffect(() => {
+    void api.config.get().then((cfg) => {
+      const raw = (cfg.system_notifications_enabled ?? '1').trim().toLowerCase();
+      setNotificationsEnabled(!['0', 'false', 'no', 'off'].includes(raw));
+    }).catch(() => undefined);
+  }, []);
 
   useLayoutEffect(() => {
     const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
@@ -104,23 +112,38 @@ export default function App() {
             {stage !== 'idle' && <Badge tone="amber">{stage}</Badge>}
           </div>
         </div>
-        <label className="flex shrink-0 items-center gap-2 text-xs font-medium text-muted-foreground">
-          Theme
-          <Select
-            className="w-auto cursor-pointer appearance-none text-xs"
-            value={theme}
-            options={[
-              { value: 'system', label: 'System' },
-              { value: 'light', label: 'Light' },
-              { value: 'dark', label: 'Dark' },
-            ]}
-            onChange={(event) => {
-              const preference = event.target.value as ThemePreference;
-              setTheme(preference);
-              localStorage.setItem(themeStorageKey, preference);
-            }}
-          />
-        </label>
+        <div className="flex shrink-0 items-center gap-4">
+          <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground" title="Desktop notifications for automation failures">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-primary"
+              checked={notificationsEnabled}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setNotificationsEnabled(next);
+                void api.config.set('system_notifications_enabled', next ? '1' : '0').catch(() => undefined);
+              }}
+            />
+            <span>Notifications</span>
+          </label>
+          <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+            Theme
+            <Select
+              className="w-auto cursor-pointer appearance-none text-xs"
+              value={theme}
+              options={[
+                { value: 'system', label: 'System' },
+                { value: 'light', label: 'Light' },
+                { value: 'dark', label: 'Dark' },
+              ]}
+              onChange={(event) => {
+                const preference = event.target.value as ThemePreference;
+                setTheme(preference);
+                localStorage.setItem(themeStorageKey, preference);
+              }}
+            />
+          </label>
+        </div>
       </header>
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
       <main className="min-h-0 flex-1 overflow-hidden p-5">
