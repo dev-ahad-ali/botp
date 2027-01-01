@@ -50,17 +50,18 @@ const DOC = `
 
 const AT_STAGE = `(stage) => {
   ${DOC}
-  const body = (document.body && document.body.innerText || '').toLowerCase();
   const phoneInput = document.querySelector('#telInput') || document.querySelector('input[type="tel"]') || document.querySelector('#mfaPhoneNumber');
   const sendBtn = document.querySelector('#phoneSUSIVerificationControl_but_send_code');
   const codeInput = document.querySelector('#verificationCode') || document.querySelector('input[autocomplete="one-time-code"]');
   const resendBtn = document.querySelector('#phoneSUSIVerificationControl_but_send_new_code');
   const phoneVisible = !!(phoneInput && visible(phoneInput));
-  const codeVisible = !!(codeInput && (visible(codeInput) || codeInput.offsetParent !== null || (window.getComputedStyle && window.getComputedStyle(codeInput).display !== 'none')));
-  const sendVisible = !!(sendBtn && (visible(sendBtn) || sendBtn.offsetParent !== null));
-  const resendVisible = !!(resendBtn && (visible(resendBtn) || resendBtn.offsetParent !== null));
-  if (stage === 'phone') return phoneVisible || sendVisible;
-  if (stage === 'code') return codeVisible || resendVisible || body.includes('enter your verification code') || body.includes('verification code has been sent');
+  const codeVisible = !!(codeInput && visible(codeInput));
+  const sendVisible = !!(sendBtn && visible(sendBtn) && sendBtn.getAttribute('aria-hidden') !== 'true');
+  const resendVisible = !!(resendBtn && visible(resendBtn) && resendBtn.getAttribute('aria-hidden') !== 'true');
+  const restarting = !!window.__bmRestarting;
+  // Form 2 still keeps the phone input visible, so use the Resend button to tell the stages apart.
+  if (stage === 'phone') return !restarting && !resendVisible && (phoneVisible || sendVisible);
+  if (stage === 'code') return !restarting && !sendVisible && (codeVisible || resendVisible);
   return false;
 }`;
 
@@ -95,11 +96,11 @@ const READ_PHONE_STATE = `() => {
   const input = document.querySelector('#telInput')
     || document.querySelector('input[type="tel"]')
     || document.querySelector('#mfaPhoneNumber');
-  const errorText = Array.from(document.querySelectorAll('.bm-validation__message, .error, [class*="error"], [role="alert"]'))
+  // Only visible messages count: the form keeps hidden validation templates in the DOM.
+  const errorText = q('.bm-validation__message, .error, [class*="error"], [role="alert"]')
     .map((el) => textOf(el))
     .join(' | ');
-  const hasInvalid = /please enter a valid phone number|invalid phone|valid phone number/i.test(errorText)
-    || /please enter a valid phone number|invalid phone|valid phone number/i.test((document.body?.innerText || ''));
+  const hasInvalid = /please enter a valid phone number|invalid phone|valid phone number/i.test(errorText);
   const btn = document.querySelector('#phoneSUSIVerificationControl_but_send_code')
     || Array.from(document.querySelectorAll('button')).find((b) => /continue|send code/i.test(textOf(b)));
   return {
@@ -188,7 +189,11 @@ export const bumrungradService: AutomationService = {
     };
 
     const goToBase = async () => {
-      await view.goto(START_URL);
+      // Mark the outgoing document so the stage wait cannot succeed on the old code screen
+      // before the reload has produced a fresh form-1 document.
+      await view.evaluate('() => { window.__bmRestarting = true; }').catch(() => undefined);
+      if (view.reload) await view.reload(START_URL);
+      else await view.goto(START_URL);
       await waitForStage(view, 'phone', stop, 90_000);
       await stepPause(pageSettleMs);
     };

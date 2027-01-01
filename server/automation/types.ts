@@ -19,6 +19,8 @@ export type AutomationEvent =
 /** Minimal view contract so service adapters do not depend on Playwright or Electron directly. */
 export type ServiceView = {
   goto: (url: string) => Promise<void>;
+  /** Force-reloads a URL even when the view already reports it as current. */
+  reload?: (url: string) => Promise<void>;
   evaluate: <T>(fn: string, arg?: unknown) => Promise<T>;
   url: () => string;
 };

@@ -111,6 +111,16 @@ export async function openSite(url: string) {
   return current;
 }
 
+/** Always reloads a URL, even when the view already reports it as current. */
+export async function reloadSite(url: string) {
+  if (!url) throw new Error('Service URL is not configured');
+  const current = await ensureView();
+  await loadWithRetry(current.webContents, url);
+  siteUrl = url;
+  win?.webContents.send('serviceSite:url', url);
+  return current;
+}
+
 export async function attach(url?: string, nextTop?: number) {
   const current = await openSite(url || siteUrl || startUrl);
   if (nextTop !== undefined) top = nextTop;
@@ -171,9 +181,6 @@ export function rememberStartUrl(url: string) {
 
 export async function reset() {
   if (!startUrl) return;
-  const current = await ensureView();
   // Always reload: the form may still be on the start URL after an in-page navigation.
-  await loadWithRetry(current.webContents, startUrl);
-  siteUrl = startUrl;
-  win?.webContents.send('serviceSite:url', startUrl);
+  await reloadSite(startUrl);
 }

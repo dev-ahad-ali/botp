@@ -279,6 +279,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
         serviceView.rememberStartUrl(service.startUrl);
         const view: ServiceView = {
           goto: async (url) => { await serviceView.openSite(url); },
+          reload: async (url) => { await serviceView.reloadSite(url); },
           evaluate: <T>(fn: string, arg?: unknown) => serviceView.evaluate<T>(fn, arg),
           url: () => serviceView.getUrl(),
         };
