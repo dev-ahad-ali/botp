@@ -12,6 +12,16 @@ model Setting {
   value String
 }
 
+/// Run-selection overrides for a sync group. The Setting table remains the
+/// global base config; the default group uses Setting directly.
+model GroupSetting {
+  groupId String
+  key     String
+  value   String
+
+  @@id([groupId, key])
+}
+
 model TempMailProvider {
   id         Int      @id @default(autoincrement())
   name       String

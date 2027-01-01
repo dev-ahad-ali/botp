@@ -1,6 +1,6 @@
 import type { Range } from '@prisma/client';
 import { prisma } from '../db';
-import { getConfig } from '../config';
+import { DEFAULT_GROUP_ID, getEffectiveConfig } from '../config';
 import { getProvider, listProviders, listServices } from '../dbOps';
 import { randomPassword, randomFirstName, randomLastName } from '../generators';
 import { getLatestFacebookConsoleRange, getNumber } from '../numbers/client';
@@ -110,7 +110,7 @@ const isProxyEnabled = (cfg: Record<string, string>, serviceKey?: string) => {
   return isEnvEnabled(cfg, serviceKey);
 };
 
-export async function startAutomation(onEvent: (e: AutomationEvent) => void, hooks?: { onSuccessfulRound?: () => Promise<void> }) {
+export async function startAutomation(onEvent: (e: AutomationEvent) => void, hooks?: { onSuccessfulRound?: () => Promise<void>; groupId?: string }) {
   if (running) return;
   running = true;
   shouldStop = false;
@@ -124,9 +124,10 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
   let fatalRetryCount = 0;
   let singleServiceMode = false;
   let preserveSessionOnStop = false;
+  const groupId = hooks?.groupId ?? DEFAULT_GROUP_ID;
   while (!shouldStop) {
   try {
-    const cfg = await getConfig();
+    const cfg = await getEffectiveConfig(groupId);
     fatalRetryCount = 0;
 
     // Checkbox selection supports one or many services. `selected_service` is kept as a
