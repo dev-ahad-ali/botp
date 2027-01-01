@@ -293,6 +293,8 @@ export default function ConfigTab({ onOpenSite, onOpenService }: Props) {
 
     const serviceRoundsKey = (serviceKey: string) => `service_rounds_${serviceKey}`;
     const serviceResetEveryKey = (serviceKey: string) => `service_reset_every_${serviceKey}`;
+    const serviceRotateNumbersKey = (serviceKey: string) => `service_rotate_numbers_${serviceKey}`;
+    const serviceResendTriesKey = (serviceKey: string) => `service_resend_tries_${serviceKey}`;
 
     const save = async () => {
         try {
@@ -310,9 +312,13 @@ export default function ConfigTab({ onOpenSite, onOpenService }: Props) {
                 if (!toSave[rotationStyleKey(key)]) toSave[rotationStyleKey(key)] = rotationStyleFor(key);
                 toSave[serviceRoundsKey(key)] = (toSave[serviceRoundsKey(key)] ?? "5").trim() || "5";
                 toSave[serviceResetEveryKey(key)] = (toSave[serviceResetEveryKey(key)] ?? "0").trim() || "0";
-                if (key === "autodesk") {
-                    toSave.service_rotate_numbers_autodesk =
-                        (toSave.service_rotate_numbers_autodesk ?? "5").trim() || "5";
+                if (key === "autodesk" || key === "bumrungrad") {
+                    toSave[serviceRotateNumbersKey(key)] =
+                        (toSave[serviceRotateNumbersKey(key)] ?? "5").trim() || "5";
+                }
+                if (key === "bumrungrad") {
+                    toSave[serviceResendTriesKey(key)] =
+                        (toSave[serviceResendTriesKey(key)] ?? "4").trim() || "4";
                 }
             }
             await api.config.setMany(toSave);
@@ -604,21 +610,38 @@ export default function ConfigTab({ onOpenSite, onOpenService }: Props) {
                                                     <span>Use live console range for each round</span>
                                                 </label>
                                             )}
-                                            {key === "autodesk" && (
-                                                <label className="flex items-center gap-2 pt-1 text-xs text-muted-foreground">
-                                                    <span>Rotate range after</span>
-                                                    <input
-                                                        type="number"
-                                                        min={1}
-                                                        className="w-14 rounded-md border border-input bg-background px-1.5 py-0.5 text-xs text-foreground"
-                                                        value={draft.service_rotate_numbers_autodesk ?? "5"}
-                                                        onChange={(e) =>
-                                                            set("service_rotate_numbers_autodesk", e.target.value)
-                                                        }
-                                                        title="Rotate to the next selected range after this many generated numbers"
-                                                    />
-                                                    <span>numbers</span>
-                                                </label>
+                                            {(key === "autodesk" || key === "bumrungrad") && (
+                                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-xs text-muted-foreground">
+                                                    <label className="flex items-center gap-2">
+                                                        <span>Rotate range after</span>
+                                                        <input
+                                                            type="number"
+                                                            min={1}
+                                                            className="w-14 rounded-md border border-input bg-background px-1.5 py-0.5 text-xs text-foreground"
+                                                            value={draft[serviceRotateNumbersKey(key)] ?? "5"}
+                                                            onChange={(e) =>
+                                                                set(serviceRotateNumbersKey(key), e.target.value)
+                                                            }
+                                                            title="Rotate to the next selected range after this many generated numbers"
+                                                        />
+                                                        <span>numbers</span>
+                                                    </label>
+                                                    {key === "bumrungrad" && (
+                                                        <label className="flex items-center gap-2">
+                                                            <span>Resend tries</span>
+                                                            <input
+                                                                type="number"
+                                                                min={0}
+                                                                className="w-14 rounded-md border border-input bg-background px-1.5 py-0.5 text-xs text-foreground"
+                                                                value={draft[serviceResendTriesKey(key)] ?? "4"}
+                                                                onChange={(e) =>
+                                                                    set(serviceResendTriesKey(key), e.target.value)
+                                                                }
+                                                                title="How many times Resend code is clicked per round (0 = none)"
+                                                            />
+                                                        </label>
+                                                    )}
+                                                </div>
                                             )}
                                         </div>
                                     );

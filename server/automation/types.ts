@@ -60,6 +60,8 @@ export type RunContext = {
   };
   log: (msg: string, data?: unknown) => Promise<void>;
   stop: () => boolean;
+  /** Read a raw config value for service-specific settings. */
+  getConfig?: (key: string) => string | undefined;
   waitForStart?: (stage?: string) => Promise<void>;
 };
 

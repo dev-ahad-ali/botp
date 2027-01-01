@@ -174,6 +174,7 @@ export const bumrungradService: AutomationService = {
   name: 'Bumrungrad',
   startUrl: START_URL,
   usesTempMail: false,
+  rotateRangeEveryNumbers: 5,
 
   async waitForStart(view, stop, timeoutMs) {
     await waitForStage(view, 'phone', stop, timeoutMs ?? 90_000);
@@ -197,6 +198,12 @@ export const bumrungradService: AutomationService = {
       await waitForStage(view, 'phone', stop, 90_000);
       await stepPause(pageSettleMs);
     };
+
+    const resendTriesRaw = (ctx.getConfig?.('service_resend_tries_bumrungrad') ?? '').trim();
+    const parsedResendTries = Number(resendTriesRaw);
+    const resendTries = Number.isFinite(parsedResendTries) && parsedResendTries >= 0
+      ? Math.floor(parsedResendTries)
+      : 4;
 
     let currentNumber = ctx.number;
 
@@ -289,30 +296,34 @@ export const bumrungradService: AutomationService = {
         continue;
       }
 
-      // Form 2: wait 2s then click Resend code, then 16s/click x3, then 16s/click and restart.
-      await log('bumrungrad: code screen reached; starting resend-code cycle');
-      await waitStoppable(2_000);
-      let resend = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_RESEND_CODE);
-      if (!resend.ok) {
-        await log(`bumrungrad: first resend not clicked (${resend.reason || 'unknown'})`);
-      } else {
-        await log('bumrungrad: resend code clicked (1/4)');
-      }
-
-      for (let i = 2; i <= 4 && !stop(); i++) {
-        await waitStoppable(16_000);
-        resend = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_RESEND_CODE);
+      // Form 2: wait 2s then click Resend code, then 16s + click for each remaining try.
+      if (resendTries > 0) {
+        await log(`bumrungrad: code screen reached; starting resend-code cycle (${resendTries} tries)`);
+        await waitStoppable(2_000);
+        let resend = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_RESEND_CODE);
         if (!resend.ok) {
-          // Try waiting a bit more for button to enable.
-          const deadline = Date.now() + 10_000;
-          while (!stop() && Date.now() < deadline) {
-            await waitStoppable(500);
-            resend = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_RESEND_CODE);
-            if (resend.ok) break;
-          }
+          await log(`bumrungrad: first resend not clicked (${resend.reason || 'unknown'})`);
+        } else {
+          await log(`bumrungrad: resend code clicked (1/${resendTries})`);
         }
-        if (resend.ok) await log(`bumrungrad: resend code clicked (${i}/4)`);
-        else await log(`bumrungrad: resend code not clicked (${i}/4): ${resend.reason || 'unknown'}`);
+
+        for (let i = 2; i <= resendTries && !stop(); i++) {
+          await waitStoppable(16_000);
+          resend = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_RESEND_CODE);
+          if (!resend.ok) {
+            // Try waiting a bit more for button to enable.
+            const deadline = Date.now() + 10_000;
+            while (!stop() && Date.now() < deadline) {
+              await waitStoppable(500);
+              resend = await view.evaluate<{ ok: boolean; reason?: string }>(CLICK_RESEND_CODE);
+              if (resend.ok) break;
+            }
+          }
+          if (resend.ok) await log(`bumrungrad: resend code clicked (${i}/${resendTries})`);
+          else await log(`bumrungrad: resend code not clicked (${i}/${resendTries}): ${resend.reason || 'unknown'}`);
+        }
+      } else {
+        await log('bumrungrad: code screen reached; resend tries = 0, skipping resend clicks');
       }
 
       if (stop()) return;

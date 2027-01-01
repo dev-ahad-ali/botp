@@ -566,6 +566,7 @@ export async function startAutomation(onEvent: (e: AutomationEvent) => void, hoo
                 },
                 log,
                 stop: () => shouldStop,
+                getConfig: (key) => cfg[key],
                 waitForStart: async () => {
                   if (service.waitForStart) await service.waitForStart(view, () => shouldStop, 120_000, proxyEnabled, (stepKey: string) => getWaitMs(cfg, service.key, stepKey, proxyEnabled));
                 },
